@@ -4,7 +4,7 @@ const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'lug
 const GIORNI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 const LIV = { REG: 'ANCE Piemonte', NAZ: 'ANCE nazionale', CONF: 'Confindustria Piemonte' }, NOV = { NUOVO: 'Nuovo', MODIFICATO: 'Modificato', ANNULLATO: 'Annullato', DOCUMENTI: 'Nuovi documenti' };
 const mem = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* memoria non disponibile */ } }, del: k => { try { localStorage.removeItem(k); } catch (e) { /* idem */ } } };
-const S = { token: mem.get('token'), dati: mem.get('dati'), modo: mem.get('modo') || 'prossimi', giorno: oggi(), liv: '', org: '', senzaLinea: false };
+const S = { token: mem.get('token'), dati: mem.get('dati'), modo: mem.get('modo') || 'prossimi', giorno: oggi(), fil: '', mie: mem.get('mie'), attesa: false, senzaLinea: false };
 
 function el(t, a, ...figli) {
   const n = document.createElement(t);
@@ -40,15 +40,24 @@ function modulo(titolo, testo, campo, bottone, invia, sotto) {
     try { await invia(campo.value.trim()); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; b.textContent = bottone; }
   } }, el('h2', {}, titolo), el('p', { class: 'tenue' }, testo), el('label', { for: campo.id }, campo.dataset.nome), campo, err, b, sotto));
   campo.focus();
+  // Con la sesta cifra l'accesso parte da solo
+  if (campo.id === 'cod') campo.addEventListener('input', () => { if (campo.value.replace(/\D/g, '').length === 6 && !b.disabled) campo.form.requestSubmit(); });
 }
 function ingresso() {
+  mem.del('attesa');
+  // Su iPhone l'app installata ha una memoria separata da Safari: conviene installarla prima di accedere
+  if (ios && !installata && !S.browser) {
+    $('#apriMenu').hidden = true;
+    vista.replaceChildren(el('div', { class: 'ingresso' }, el('h2', {}, 'Installazione su iPhone'), passiIos(), el('button', { class: 'largo', onclick: () => { S.browser = true; ingresso(); } }, 'Continua senza installare')));
+    return;
+  }
   const c = el('input', { id: 'email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', 'data-nome': 'Indirizzo e-mail' });
-  modulo('Accesso', 'Inserire l\'indirizzo e-mail comunicato ad ANCE Piemonte. Si riceverà un codice di accesso.', c, 'Invia il codice', async v => { await api('codice', { email: v }); codice(v); });
+  modulo('Accesso', 'Inserire l\'indirizzo e-mail comunicato ad ANCE Piemonte. Si riceverà un codice di accesso.', c, 'Invia il codice', async v => { await api('codice', { email: v }); mem.set('attesa', { email: v, t: Date.now() }); codice(v); });
 }
 function codice(email) {
   const c = el('input', { id: 'cod', class: 'codice', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, 'data-nome': 'Codice di 6 cifre' });
   modulo('Codice di accesso', 'Se l\'indirizzo ' + email + ' è abilitato, il codice arriverà entro qualche minuto. Controllare anche la posta indesiderata.', c, 'Accedi',
-    async v => { const r = await api('entra', { email, codice: v }); S.token = r.token; mem.set('token', r.token); dbToken(r.token); try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* facoltativo */ } await carica(); },
+    async v => { const r = await api('entra', { email, codice: v }); S.token = r.token; mem.del('attesa'); mem.set('token', r.token); dbToken(r.token); try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* facoltativo */ } await carica(); },
     el('button', { type: 'button', class: 'largo', onclick: ingresso }, 'Cambia indirizzo o richiedi un altro codice'));
 }
 
@@ -88,16 +97,37 @@ async function carica() {
   catch (e) { if (!S.token) return; S.senzaLinea = true; if (!S.dati) { vista.replaceChildren(el('p', { class: 'vuoto' }, e.message), el('button', { class: 'pieno', onclick: carica }, 'Riprova')); return; } }
   disegna(); daIndirizzo();
 }
-function filtrati() { return S.dati.eventi.filter(e => (!S.liv || e.livello === S.liv) && (!S.org || e.sigle.includes(S.org))); }
+const profilo = () => S.dati.profilo || { organi: [] }, mia = e => e.mia !== false, futuro = e => (e.giornata ? e.inizio.slice(0, 10) : e.fine.slice(0, 10)) >= oggi();
+/** Riunioni dei propri organi, nei prossimi 60 giorni, ancora senza risposta. */
+const daRispondere = e => mia(e) && !e.annullato && !e.risposta && futuro(e) && e.inizio.slice(0, 10) <= piu(oggi(), 60);
+/** Il Direttore parte dalle proprie riunioni; se non ne ha in programma, dall'intero calendario. */
+const soloMie = () => profilo().direttore && (S.mie === null ? S.dati.eventi.some(e => mia(e) && futuro(e)) : S.mie);
+function filtrati() { return S.dati.eventi.filter(e => (!soloMie() || mia(e)) && (!S.fil || (S.fil[0] === '*' ? e.livello === S.fil.slice(1) : e.sigle.includes(S.fil)))); }
 const nelGiorno = (e, g) => { const a = e.inizio.slice(0, 10); let b = e.fine.slice(0, 10); if (b > a && (e.giornata || e.fine.slice(11) === '00:00')) b = piu(b, -1); return g >= a && g <= b; };
 
+async function rispondi(e, v) {
+  const r = await api('rispondi', { id: e.id, risposta: v }); e.risposta = v; if (r.adesioni !== undefined) e.adesioni = r.adesioni;
+  mem.set('dati', S.dati); dire(v ? 'Risposta registrata: ' + RISP[v][1].toLowerCase() + '.' : 'Risposta ritirata.'); disegna();
+}
+/** Nell'elenco: collegamento per le riunioni di oggi e risposta con un solo tocco. */
 function riga(e) {
+  const g = e.inizio.slice(0, 10), attivo = !e.annullato && mia(e) && futuro(e);
+  const vai = attivo && g === oggi() && /^https:\/\//.test(e.link) ? el('a', { class: 'bottone pieno', href: e.link, target: '_blank', rel: 'noopener noreferrer' }, 'Collegati') : null;
+  const chiedi = daRispondere(e) ? el('div', { class: 'rapide', role: 'group', 'aria-label': 'Partecipazione a ' + e.titolo }, Object.keys(RISP).map(k => el('button', { class: 'r-' + k, 'aria-label': RISP[k][1], onclick: async x => { const b = [...x.currentTarget.parentNode.children]; b.forEach(n => { n.disabled = true; }); try { await rispondi(e, k); } catch (y) { b.forEach(n => { n.disabled = false; }); dire(y.message); } } }, simbolo(k), RISP[k][0]))) : null;
+  return vai || chiedi ? el('div', { class: 'conazioni k-' + colore(e) }, carta(e), vai, chiedi) : carta(e);
+}
+function carta(e) {
   return el('button', { class: 'ev k-' + colore(e) + (e.annullato ? ' via' : ''), onclick: () => apri(e) },
     el('time', {}, e.giornata ? 'Giorno' : e.inizio.slice(11)),
     el('span', {}, el('strong', {}, e.titolo), el('small', {}, organi(e)), e.luogo && el('small', {}, e.luogo),
       e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]), RISP[e.risposta] && !e.annullato && el('span', { class: 'et r-' + e.risposta, 'aria-label': RISP[e.risposta][1] }, simbolo(e.risposta), RISP[e.risposta][0])));
 }
-function organi(e) { return e.livello === 'CONF' ? LIV.CONF : e.sigle.map(s => S.dati.organi[s] || s).join(', ') || 'Senza organo, visibile solo alla Direzione'; }
+/** Organo e, per i propri, la carica: "Commissione Prezzi, Coordinatore". */
+function organi(e) {
+  if (e.livello === 'CONF') return LIV.CONF;
+  const c = {}; profilo().organi.forEach(o => { c[o.sigla] = o.carica; });
+  return e.sigle.map(s => (S.dati.organi[s] || s) + (c[s] ? ', ' + c[s] : '')).join('; ') || 'Senza organo, visibile solo alla Direzione';
+}
 function gruppi(lista, vuoto) {
   if (!lista.length) return [el('p', { class: 'vuoto' }, vuoto)];
   const out = []; let g = '';
@@ -107,10 +137,11 @@ function gruppi(lista, vuoto) {
 function disegna() {
   if (!S.dati) return;
   $('#apriMenu').hidden = false;
-  const tutti = filtrati(), livelli = [...new Set(S.dati.eventi.map(e => e.livello))], sigle = Object.keys(S.dati.organi).filter(s => s !== 'CONF' && S.dati.eventi.some(e => e.sigle.includes(s) && (!S.liv || e.livello === S.liv)));
+  const visibili = S.dati.eventi.filter(e => !soloMie() || mia(e)), tutti = filtrati(), attesa = S.dati.eventi.filter(daRispondere);
+  if (!attesa.length) S.attesa = false;
+  const scelte = Object.keys(LIV).map(l => { const o = Object.keys(S.dati.organi).filter(s => s !== 'CONF' && visibili.some(e => e.livello === l && e.sigle.includes(s))); return visibili.some(e => e.livello === l) ? el('optgroup', { label: LIV[l] }, el('option', { value: '*' + l, selected: S.fil === '*' + l }, 'Tutto ' + LIV[l]), o.map(s => el('option', { value: s, selected: S.fil === s }, S.dati.organi[s]))) : null; }).filter(Boolean);
   const modi = { prossimi: 'Prossimi', giorno: 'Giorno', settimana: 'Settimana', mese: 'Mese' };
-  const scegli = (id, nome, v, opz, f) => el('div', {}, el('label', { for: id }, nome), (() => { const s = el('select', { id, onchange: x => f(x.target.value) }, opz.map(o => el('option', { value: o[0], selected: o[0] === v }, o[1]))); return s; })());
-  const nav = (t, a, b) => el('div', { class: 'navi' }, el('button', { 'aria-label': 'Precedente', onclick: () => { S.giorno = a; disegna(); } }, '‹'), el('h2', { 'aria-live': 'polite' }, t), el('button', { 'aria-label': 'Successivo', onclick: () => { S.giorno = b; disegna(); } }, '›'));
+  const nav = (t, a, b) => el('div', { class: 'navi' }, el('button', { 'aria-label': 'Precedente', onclick: () => { S.giorno = a; disegna(); } }, '‹'), el('h2', { 'aria-live': 'polite' }, t), el('button', { 'aria-label': 'Successivo', onclick: () => { S.giorno = b; disegna(); } }, '›'), S.giorno !== oggi() ? el('button', { class: 'oggi', onclick: () => { S.giorno = oggi(); disegna(); } }, 'Torna a oggi') : null);
   let corpo;
   if (S.modo === 'giorno') corpo = [nav(maiu(lungo(S.giorno)), piu(S.giorno, -1), piu(S.giorno, 1)), ...(l => l.length ? l.map(riga) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa giornata.')])(tutti.filter(e => nelGiorno(e, S.giorno)))];
   else if (S.modo === 'settimana') { const a = lun(S.giorno), b = piu(a, 6), da = gg(a), al = gg(b);
@@ -121,11 +152,14 @@ function disegna() {
     for (let i = 1; i <= fine; i++) { const x = p.slice(0, 8) + String(i).padStart(2, '0'), l = tutti.filter(e => nelGiorno(e, x) && !e.annullato), n = l.length;
       g.append(el('button', { class: (n ? 'pieni ' : '') + (x === oggi() ? 'oggi' : ''), 'aria-pressed': String(x === S.giorno), 'aria-label': lungo(x) + ', ' + (n === 1 ? '1 appuntamento' : n + ' appuntamenti'), onclick: () => { S.giorno = x; disegna(); } }, String(i), n ? el('i', { class: 'punti' }, l.slice(0, n > 4 ? 3 : 4).map(e => el('i', { class: 'punto k-' + colore(e) })), n > 4 ? '+' + (n - 3) : null) : null)); }
     corpo = [nav(maiu(MESI[d.getUTCMonth()]) + ' ' + d.getUTCFullYear(), mm(-1), mm(1)), g, el('h3', { class: 'giorno' }, maiu(lungo(S.giorno))), ...(l => l.length ? l.map(riga) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa giornata.')])(tutti.filter(e => nelGiorno(e, S.giorno)))]; }
-  else corpo = gruppi(tutti.filter(e => (e.giornata ? e.inizio.slice(0, 10) : e.fine.slice(0, 10)) >= oggi()), 'Nessun appuntamento in programma.');
+  else corpo = gruppi(tutti.filter(e => futuro(e) && (!S.attesa || daRispondere(e))), S.fil ? 'Nessuna riunione in programma con il filtro scelto.' : 'Al momento non sono in programma riunioni per gli organi di appartenenza. Le nuove convocazioni compariranno qui.');
   vista.replaceChildren(
     S.senzaLinea ? el('div', { class: 'avvisoBox' }, el('p', {}, 'Connessione assente. Dati aggiornati al ' + S.dati.aggiornato.slice(8, 10) + '/' + S.dati.aggiornato.slice(5, 7) + ' alle ' + S.dati.aggiornato.slice(11) + '.')) : '', invito() || '',
+    el('button', { class: 'io', onclick: apriProfilo }, el('span', {}, el('strong', {}, S.dati.nome), el('small', {}, (n => n === 1 ? 'Fa parte di 1 organo' : 'Fa parte di ' + n + ' organi')(profilo().organi.length))), el('span', { class: 'vai' }, 'Il mio profilo')),
     el('div', { class: 'schede', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; mem.set('modo', m); if (m !== 'prossimi' && S.giorno < oggi()) S.giorno = oggi(); disegna(); } }, modi[m]))),
-    livelli.length > 1 || sigle.length > 1 ? el('div', { class: 'filtri' }, scegli('fl', 'Livello', S.liv, [['', 'Tutti'], ...livelli.map(l => [l, LIV[l]])], v => { S.liv = v; S.org = ''; disegna(); }), scegli('fo', 'Organo', S.org, [['', 'Tutti'], ...sigle.map(s => [s, S.dati.organi[s]])], v => { S.org = v; disegna(); })) : '',
+    profilo().direttore ? el('div', { class: 'schede due2', role: 'group', 'aria-label': 'Appuntamenti mostrati' }, [[true, 'Le mie riunioni'], [false, 'Tutto il calendario']].map(([v, t]) => el('button', { 'aria-pressed': String(soloMie() === v), onclick: () => { S.mie = v; S.fil = ''; S.attesa = false; mem.set('mie', v); disegna(); } }, t))) : '',
+    visibili.length && (scelte.length > 1 || scelte[0].children.length > 2) ? el('div', { class: 'filtro' }, el('label', { for: 'fo' }, 'Mostra'), el('select', { id: 'fo', onchange: x => { S.fil = x.target.value; disegna(); } }, el('option', { value: '' }, 'Tutti gli organi'), scelte)) : '',
+    S.modo === 'prossimi' && attesa.length ? el('button', { class: 'daRisp', 'aria-pressed': String(S.attesa), onclick: () => { S.attesa = !S.attesa; S.fil = ''; disegna(); } }, el('b', {}, String(attesa.length)), S.attesa ? 'Mostra tutte le riunioni' : attesa.length === 1 ? 'riunione in attesa di risposta' : 'riunioni in attesa di risposta') : '',
     ...corpo, S.dati.eventi.length ? legenda() : '');
 }
 
@@ -135,7 +169,7 @@ scheda.addEventListener('click', e => { if (e.target === scheda) scheda.close();
 function apri(e) {
   const voce = (t, d) => d ? el('div', {}, el('dt', {}, t), el('dd', {}, d)) : null, stesso = e.inizio.slice(0, 10) === e.fine.slice(0, 10);
   const passato = e.fine.slice(0, 10) < oggi();
-  const ris = v => async x => { const b = x.currentTarget; b.disabled = true; try { await api('rispondi', { id: e.id, risposta: v }); e.risposta = v; mem.set('dati', S.dati); dire('Risposta registrata.'); disegna(); apri(e); } catch (y) { b.disabled = false; dire(y.message); } };
+  const ris = v => async x => { const b = x.currentTarget; b.disabled = true; try { await rispondi(e, e.risposta === v ? '' : v); apri(e); } catch (y) { b.disabled = false; dire(y.message); } };
   mostra(e.titolo,
     e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]),
     el('dl', {}, voce('Data', maiu(lungo(e.inizio))), voce('Orario', e.giornata ? 'Intera giornata' : e.inizio.slice(11) + (e.fine > e.inizio && stesso ? ' - ' + e.fine.slice(11) : '')), voce('Organo', organi(e)), e.livello !== 'CONF' && e.sigle.length ? voce('Livello', LIV[e.livello]) : null, voce('Luogo', e.luogo || (e.link ? 'Videoconferenza' : '')), voce('ID riunione', e.idRiunione), voce('Codice d\'accesso', e.codice),
@@ -180,7 +214,8 @@ function invito() {
   if (S.dati.alert && 'Notification' in self && 'PushManager' in self && Notification.permission === 'default') return el('div', { class: 'avvisoBox' }, el('p', {}, 'Gli avvisi per nuovi appuntamenti, modifiche e annullamenti non sono ancora attivi.'), el('button', { onclick: attiva }, 'Attiva gli avvisi'));
   return null;
 }
-function guidaIos() { mostra('Aggiungere l\'app alla schermata Home', el('ol', {}, el('li', {}, 'Aprire questa pagina con Safari.'), el('li', {}, 'Toccare il pulsante Condividi, il quadrato con la freccia verso l\'alto.'), el('li', {}, 'Scegliere «Aggiungi alla schermata Home» e confermare.'), el('li', {}, 'Aprire l\'app dalla nuova icona, accedere e toccare «Attiva gli avvisi».')), el('p', { class: 'tenue' }, 'È richiesto iOS 16.4 o successivo.')); }
+function guidaIos() { mostra('Aggiungere l\'app alla schermata Home', passiIos()); }
+function passiIos() { return el('div', {}, el('ol', {}, el('li', {}, 'Aprire questa pagina con Safari.'), el('li', {}, 'Toccare il pulsante Condividi, il quadrato con la freccia verso l\'alto.'), el('li', {}, 'Scegliere «Aggiungi alla schermata Home» e confermare.'), el('li', {}, 'Aprire l\'app dalla nuova icona, accedere e toccare «Attiva gli avvisi».')), el('p', { class: 'tenue' }, 'È richiesto iOS 16.4 o successivo.')); }
 async function attiva() {
   try {
     if (await Notification.requestPermission() !== 'granted') { dire('Avvisi non autorizzati. Possono essere abilitati dalle impostazioni del telefono.'); disegna(); return; }
@@ -193,13 +228,23 @@ async function iscrivi() {
   if (!s) { const k = (await api('config')).chiave.replace(/-/g, '+').replace(/_/g, '/'); s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(k), c => c.charCodeAt(0)) }); }
   await api('dispositivo', { endpoint: s.endpoint }); mem.set('iscritto', Date.now());
 }
-$('#apriMenu').addEventListener('click', () => {
-  const n = !('Notification' in self) ? 'Non disponibili su questo dispositivo' : !S.dati.alert ? 'Non abilitati dalla segreteria' : Notification.permission === 'granted' ? 'Attivi su questo dispositivo' : Notification.permission === 'denied' ? 'Bloccati nelle impostazioni del telefono' : 'Da attivare';
-  mostra('Impostazioni', el('dl', {}, el('div', {}, el('dt', {}, 'Utente'), el('dd', {}, S.dati.nome)), el('div', {}, el('dt', {}, 'Avvisi'), el('dd', {}, n))),
-    el('div', { class: 'pila' }, S.dati.alert && 'Notification' in self && Notification.permission === 'default' ? el('button', { onclick: () => { scheda.close(); attiva(); } }, 'Attiva gli avvisi') : null, ios && !installata ? el('button', { onclick: guidaIos }, 'Aggiungi alla schermata Home') : null,
+const SEGRETERIA = 'info@ancepiemonte.it';
+/** Profilo: chi e', di quali organi fa parte, con quale carica e quando si riuniscono. */
+function apriProfilo() {
+  const p = profilo(), n = !('Notification' in self) ? 'Non disponibili su questo dispositivo' : !S.dati.alert ? 'Non abilitati dalla segreteria' : Notification.permission === 'granted' ? 'Attivi su questo dispositivo' : Notification.permission === 'denied' ? 'Bloccati nelle impostazioni del telefono' : 'Da attivare';
+  const voce = (t, d) => d ? el('div', {}, el('dt', {}, t), el('dd', {}, d)) : null;
+  const prossima = o => S.dati.eventi.find(e => !e.annullato && futuro(e) && (o.livello === 'CONF' ? e.livello === 'CONF' : e.sigle.includes(o.sigla)));
+  mostra(S.dati.nome,
+    el('dl', {}, voce('E-mail di accesso', p.email), voce('Territoriale o ente', p.ente), voce('Avvisi', n)),
+    el('h3', {}, 'Organi e commissioni di appartenenza'),
+    p.organi.length ? Object.keys(LIV).map(l => { const x = p.organi.filter(o => o.livello === l); return x.length ? [el('p', { class: 'livello' }, LIV[l]), el('ul', { class: 'miei' }, x.map(o => { const e = prossima(o);
+      return el('li', { class: 'k-' + colore({ titolo: '', sigle: [o.sigla], livello: l }) }, el('strong', {}, o.nome), el('span', {}, o.carica), e ? el('button', { onclick: () => apri(e) }, 'Prossima riunione: ' + gg(e.inizio).getUTCDate() + ' ' + MESI[gg(e.inizio).getUTCMonth()] + ' ' + e.inizio.slice(0, 4)) : el('small', {}, 'Nessuna riunione in programma')); }))] : null; }) : el('p', { class: 'tenue' }, 'Nessun organo associato a questo indirizzo.'),
+    el('p', { class: 'tenue' }, 'Per correggere i dati o le cariche: ', el('a', { href: 'mailto:' + SEGRETERIA + '?subject=' + encodeURIComponent('Calendario Organi: aggiornamento dati di ' + S.dati.nome) }, SEGRETERIA)),
+    el('div', { class: 'pila' }, S.dati.alert && 'Notification' in self && Notification.permission === 'default' && (!ios || installata) ? el('button', { onclick: () => { scheda.close(); attiva(); } }, 'Attiva gli avvisi') : null, ios && !installata ? el('button', { onclick: guidaIos }, 'Aggiungi alla schermata Home') : null,
       el('button', { onclick: () => { scheda.close(); carica(); } }, 'Aggiorna ora'),
       el('button', { onclick: async () => { try { await api('esci'); } catch (e) { if (e.rete) { dire(e.message); return; } } try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (e) { /* nessuna iscrizione */ } pulisci(); ingresso(); } }, 'Esci da questo dispositivo')));
-});
+}
+$('#apriMenu').addEventListener('click', apriProfilo);
 function daIndirizzo(id) { const x = id || decodeURIComponent(location.hash.slice(1)); if (!x || !S.dati) return; if (location.hash) history.replaceState(null, '', location.pathname); const e = S.dati.eventi.find(y => y.id === x); if (e) apri(e); }
 
 if ('serviceWorker' in navigator) {
@@ -209,4 +254,4 @@ if ('serviceWorker' in navigator) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.token && Date.now() - ultimo > 60000 && !scheda.open) carica(); });
 if (!/^https?:\/\//.test(self.APP_API)) vista.replaceChildren(el('p', { class: 'vuoto' }, 'Configurazione incompleta: inserire l\'indirizzo del servizio nel file config.js.'));
 else if (S.token) { if (S.dati) disegna(); carica().then(() => { if ('Notification' in self && Notification.permission === 'granted' && S.dati && S.dati.alert && Date.now() - (mem.get('iscritto') || 0) > 864e5) iscrivi().catch(() => { /* nuovo tentativo al prossimo avvio */ }); }); }
-else ingresso();
+else { const a = mem.get('attesa'); if (a && Date.now() - a.t < 600000) codice(a.email); else ingresso(); }
