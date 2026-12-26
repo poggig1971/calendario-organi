@@ -52,6 +52,34 @@ function codice(email) {
     el('button', { type: 'button', class: 'largo', onclick: ingresso }, 'Cambia indirizzo o richiedi un altro codice'));
 }
 
+// ---------- Risposte ----------
+const RISP = { SI: ['Sì', 'Partecipa in presenza', 'M4 12.5l5.5 5.5L20 6.5'], VIDEO: ['Video', 'Partecipa in video', 'M3 6.5h12v11H3zM15 10.5l6-3.5v10l-6-3.5'], NO: ['No', 'Non partecipa', 'M5.5 5.5l13 13M18.5 5.5l-13 13'] };
+function simbolo(k) {
+  const n = 'http://www.w3.org/2000/svg', s = document.createElementNS(n, 'svg'), p = document.createElementNS(n, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'sim'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', RISP[k][2]); s.append(p); return s;
+}
+
+// ---------- Colori ----------
+const COLORI = { nv: 'ANCE nazionale: Presidenza, Consiglio, Assemblea', nc: 'ANCE nazionale: Commissioni', pv: 'ANCE Piemonte: Presidenza, Consiglio, Assemblea', pc: 'ANCE Piemonte: Commissioni', gi: 'Giovani', fo: 'Formedil', ma: 'Accademia e Banca d\'Italia', co: 'Confindustria Piemonte', al: 'Altri appuntamenti' };
+const VERTICI = ['CPN', 'CGN', 'CREGN', 'CP', 'CG'];
+/** Prima l'organo riconosciuto, poi la sigla o le parole del titolo. */
+function colore(e) {
+  const t = e.titolo, s = e.sigle;
+  if (e.livello === 'CONF') return 'co';
+  if (s.some(x => x === 'GIO' || x === 'GION')) return 'gi';
+  if (s.length) return (e.livello === 'NAZ' ? 'n' : 'p') + (s.some(x => VERTICI.includes(x)) ? 'v' : 'c');
+  if (/^BDI\b|banca d.italia/i.test(t) || /^ACCA\b|\baccademia\b/i.test(t)) return 'ma';
+  if (/^FOR\b/.test(t) || /\bformedil\b/i.test(t)) return 'fo';
+  if (/\b(GION?|GIE|CNGIE)\b/.test(t) || /giovani imprenditori|ance giovani/i.test(t)) return 'gi';
+  if (e.livello === 'NAZ') return /^ASSN\b/.test(t) ? 'nv' : /commissione referente/i.test(t) ? 'nc' : 'al';
+  if (/^ASS\b|^proposta (di )?data consiglio/i.test(t)) return 'pv';
+  return 'al';
+}
+function legenda() {
+  const usati = new Set(S.dati.eventi.map(colore));
+  return el('details', { class: 'legenda', open: S.legenda, ontoggle: x => { S.legenda = x.target.open; } }, el('summary', {}, 'Legenda dei colori'), el('ul', {}, Object.keys(COLORI).filter(k => usati.has(k)).map(k => el('li', {}, el('i', { class: 'punto k-' + k }), COLORI[k]))));
+}
+
 // ---------- Agenda ----------
 let ultimo = 0;
 async function carica() {
@@ -64,10 +92,10 @@ function filtrati() { return S.dati.eventi.filter(e => (!S.liv || e.livello === 
 const nelGiorno = (e, g) => { const a = e.inizio.slice(0, 10); let b = e.fine.slice(0, 10); if (b > a && (e.giornata || e.fine.slice(11) === '00:00')) b = piu(b, -1); return g >= a && g <= b; };
 
 function riga(e) {
-  return el('button', { class: 'ev' + (e.annullato ? ' via' : ''), onclick: () => apri(e) },
+  return el('button', { class: 'ev k-' + colore(e) + (e.annullato ? ' via' : ''), onclick: () => apri(e) },
     el('time', {}, e.giornata ? 'Giorno' : e.inizio.slice(11)),
     el('span', {}, el('strong', {}, e.titolo), el('small', {}, organi(e)), e.luogo && el('small', {}, e.luogo),
-      e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]), e.risposta && !e.annullato && el('span', { class: 'et ' + (e.risposta === 'SI' ? 'si' : 'no') }, e.risposta === 'SI' ? 'Partecipo' : 'Non partecipo')));
+      e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]), RISP[e.risposta] && !e.annullato && el('span', { class: 'et r-' + e.risposta, 'aria-label': RISP[e.risposta][1] }, simbolo(e.risposta), RISP[e.risposta][0])));
 }
 function organi(e) { return e.livello === 'CONF' ? LIV.CONF : e.sigle.map(s => S.dati.organi[s] || s).join(', ') || 'Senza organo, visibile solo alla Direzione'; }
 function gruppi(lista, vuoto) {
@@ -90,15 +118,15 @@ function disegna() {
   else if (S.modo === 'mese') { const p = S.giorno.slice(0, 8) + '01', d = gg(p), fine = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(), mm = n => iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1, 12)));
     const g = el('div', { class: 'mese' }, ['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(x => el('span', { 'aria-hidden': 'true' }, x)));
     for (let i = (d.getUTCDay() + 6) % 7; i > 0; i--) g.append(el('span'));
-    for (let i = 1; i <= fine; i++) { const x = p.slice(0, 8) + String(i).padStart(2, '0'), n = tutti.filter(e => nelGiorno(e, x) && !e.annullato).length;
-      g.append(el('button', { class: (n ? 'pieni ' : '') + (x === oggi() ? 'oggi' : ''), 'aria-pressed': String(x === S.giorno), 'aria-label': lungo(x) + ', ' + (n === 1 ? '1 appuntamento' : n + ' appuntamenti'), onclick: () => { S.giorno = x; disegna(); } }, String(i), n ? el('i', {}, n > 1 ? '• ' + n : '•') : null)); }
+    for (let i = 1; i <= fine; i++) { const x = p.slice(0, 8) + String(i).padStart(2, '0'), l = tutti.filter(e => nelGiorno(e, x) && !e.annullato), n = l.length;
+      g.append(el('button', { class: (n ? 'pieni ' : '') + (x === oggi() ? 'oggi' : ''), 'aria-pressed': String(x === S.giorno), 'aria-label': lungo(x) + ', ' + (n === 1 ? '1 appuntamento' : n + ' appuntamenti'), onclick: () => { S.giorno = x; disegna(); } }, String(i), n ? el('i', { class: 'punti' }, l.slice(0, n > 4 ? 3 : 4).map(e => el('i', { class: 'punto k-' + colore(e) })), n > 4 ? '+' + (n - 3) : null) : null)); }
     corpo = [nav(maiu(MESI[d.getUTCMonth()]) + ' ' + d.getUTCFullYear(), mm(-1), mm(1)), g, el('h3', { class: 'giorno' }, maiu(lungo(S.giorno))), ...(l => l.length ? l.map(riga) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa giornata.')])(tutti.filter(e => nelGiorno(e, S.giorno)))]; }
   else corpo = gruppi(tutti.filter(e => (e.giornata ? e.inizio.slice(0, 10) : e.fine.slice(0, 10)) >= oggi()), 'Nessun appuntamento in programma.');
   vista.replaceChildren(
     S.senzaLinea ? el('div', { class: 'avvisoBox' }, el('p', {}, 'Connessione assente. Dati aggiornati al ' + S.dati.aggiornato.slice(8, 10) + '/' + S.dati.aggiornato.slice(5, 7) + ' alle ' + S.dati.aggiornato.slice(11) + '.')) : '', invito() || '',
     el('div', { class: 'schede', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; mem.set('modo', m); if (m !== 'prossimi' && S.giorno < oggi()) S.giorno = oggi(); disegna(); } }, modi[m]))),
     livelli.length > 1 || sigle.length > 1 ? el('div', { class: 'filtri' }, scegli('fl', 'Livello', S.liv, [['', 'Tutti'], ...livelli.map(l => [l, LIV[l]])], v => { S.liv = v; S.org = ''; disegna(); }), scegli('fo', 'Organo', S.org, [['', 'Tutti'], ...sigle.map(s => [s, S.dati.organi[s]])], v => { S.org = v; disegna(); })) : '',
-    ...corpo);
+    ...corpo, S.dati.eventi.length ? legenda() : '');
 }
 
 // ---------- Scheda della riunione ----------
@@ -111,10 +139,10 @@ function apri(e) {
   mostra(e.titolo,
     e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]),
     el('dl', {}, voce('Data', maiu(lungo(e.inizio))), voce('Orario', e.giornata ? 'Intera giornata' : e.inizio.slice(11) + (e.fine > e.inizio && stesso ? ' - ' + e.fine.slice(11) : '')), voce('Organo', organi(e)), e.livello !== 'CONF' && e.sigle.length ? voce('Livello', LIV[e.livello]) : null, voce('Luogo', e.luogo || (e.link ? 'Videoconferenza' : '')), voce('ID riunione', e.idRiunione), voce('Codice d\'accesso', e.codice),
-      e.adesioni ? voce('Risposte ricevute', e.adesioni.si + ' partecipano, ' + e.adesioni.no + ' non partecipano') : null),
+      e.adesioni ? voce('Risposte ricevute', e.adesioni.si + ' in presenza, ' + (e.adesioni.video || 0) + ' in video, ' + e.adesioni.no + ' assenti') : null),
     e.annullato ? el('p', { class: 'errore' }, 'La riunione è stata annullata.') : el('div', { class: 'pila' },
       /^https:\/\//.test(e.link) && !passato ? el('a', { class: 'bottone pieno', href: e.link, target: '_blank', rel: 'noopener noreferrer' }, 'Collegati alla riunione') : null,
-      passato ? null : el('div', { class: 'due' }, el('button', { class: 's', 'aria-pressed': String(e.risposta === 'SI'), onclick: ris('SI') }, 'Partecipo'), el('button', { class: 'n', 'aria-pressed': String(e.risposta === 'NO'), onclick: ris('NO') }, 'Non partecipo')),
+      passato ? null : el('div', { class: 'tre', role: 'group', 'aria-label': 'Partecipazione' }, el('p', {}, 'Partecipazione'), Object.keys(RISP).map(k => el('button', { class: 'r-' + k, 'aria-label': RISP[k][1], 'aria-pressed': String(e.risposta === k), onclick: ris(k) }, simbolo(k), RISP[k][0]))),
       passato ? null : el('button', { onclick: () => ics(e) }, 'Aggiungi al mio calendario')),
     e.documenti.length ? el('h3', {}, 'Documenti') : null,
     e.documenti.length ? el('div', { class: 'pila' }, e.documenti.map(d => el('button', { class: 'doc', onclick: x => scarica(e, d, x.currentTarget) }, d.nome))) : null);
