@@ -94,7 +94,7 @@ function metti(p, o, carica, conferma) {
 function togli(p, o) { const c = di(o.sigla, p.nome).carica; return salva('gestioneIncarico', { nome: p.nome, sigla: o.sigla, attivo: false }, 'Tolto da ' + o.nome + ': ' + p.nome + '.', () => metti(p, o, c, true)); }
 function persona(p, cambi, ok) { return salva('gestionePersona', { prima: p.nome, nome: p.nome, email: p.email, ente: p.ente, alert: p.alert, ...cambi }, ok); }
 
-const APP = { avvisi: 'App con avvisi', accesso: 'App senza avvisi', mai: 'Nessun accesso' };
+const APP = { avvisi: 'In uso, avvisi attivi', accesso: 'In uso, avvisi spenti', mai: 'Mai entrato finora' };
 /** Casella della carica: se il testo non ci sta, viene riportato per intero sotto la casella. */
 function casella(classe, i, etichetta, cambia) {
   return el('div', { class: classe }, el('input', { list: 'cariche', value: i.carica, title: i.carica, 'aria-label': etichetta, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) cambia(v); else e.target.value = i.carica; } }), el('small', { class: 'intera', 'aria-hidden': 'true' }, i.carica));
@@ -111,7 +111,7 @@ function riga(p, o) {
       el('small', { class: 'agg', title: 'Dati personali: ' + (p.data || 'data non indicata') + (i && i.data ? '. Incarico: ' + i.data : '') }, 'Aggiornato il ' + (recente(p.data, i && i.data) || '(data non indicata)')), p.alert && p.app !== undefined ? el('span', { class: 'et a-' + (p.app || 'mai') }, APP[p.app || 'mai']) : null, i && i.stato === 'DA VERIFICARE' ? el('div', {}, el('span', { class: 'et MODIFICATO', title: i.note }, 'Da verificare'), ' ', el('button', { class: 'conf', title: i.note, onclick: () => blocca(metti(p, o, i.carica, true)) }, 'Conferma')) : null),
     i ? casella('c', i, 'Carica di ' + p.nome, v => blocca(metti(p, o, v))) : el('span', { class: 'c' + (o ? '' : ' elencati') }, o ? '' : S.d.organi.filter(x => di(x.sigla, p.nome)).map(x => x.nome).join(', ')),
     el('input', { class: 'm' + (p.email ? '' : ' manca'), type: 'email', value: p.email, placeholder: 'E-mail mancante', 'aria-label': 'E-mail di ' + p.nome, onchange: e => blocca(persona(p, { email: e.target.value.trim(), alert: p.alert && !!e.target.value.trim() }, 'E-mail di ' + p.nome + ' aggiornata.')) }),
-    el('label', { class: 'avv' }, el('input', { type: 'checkbox', checked: p.alert, 'aria-label': 'Avvisi a ' + p.nome, onchange: e => blocca(persona(p, { alert: e.target.checked }, 'Avvisi ' + (e.target.checked ? 'attivati' : 'disattivati') + ' per ' + p.nome + '.')) }), 'Avvisi'),
+    el('label', { class: 'avv' }, el('input', { type: 'checkbox', class: 'sw', checked: p.alert, 'aria-label': 'Accesso all\'app per ' + p.nome, onchange: e => blocca(persona(p, { alert: e.target.checked }, p.nome + (e.target.checked ? ' può ora entrare nell\'app. L\'e-mail di invito si prepara dalla Scheda.' : ' non può più entrare nell\'app.'))) }), el('span', {}, p.alert ? 'Può entrare' : 'Non abilitato')),
     el('button', { class: 'sch', onclick: () => apri(p.nome) }, 'Scheda'));
   return r;
 }
@@ -120,10 +120,10 @@ function riga(p, o) {
 function disegna() {
   const y = scrollY, attivo = document.activeElement && document.activeElement.id, pos = attivo === 'cerca' ? document.activeElement.selectionStart : 0, nav = $('nav.elenco'), ny = nav ? nav.scrollTop : 0;
   $('#esci').hidden = false;
-  const modi = { riunioni: 'Riunioni', organi: 'Per organo', persone: 'Per persona' };
+  const modi = { riunioni: ['Riunioni', 'Chi partecipa'], organi: ['Organi', 'Chi ne fa parte'], persone: ['Persone', 'Dati e accesso all\'app'] };
   vista.replaceChildren(
     el('datalist', { id: 'cariche' }, CARICHE.map(c => el('option', { value: c }))),
-    el('div', { class: 'barra' }, el('div', { class: 'schede due2', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; S.cerca = ''; S.tipo = ''; disegna(); if (m === 'riunioni') caricaRiunioni(); } }, modi[m]))), el('button', { onclick: () => apri(null) }, 'Nuova persona')),
+    el('div', { class: 'barra' }, el('div', { class: 'schede sezioni', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; S.cerca = ''; S.tipo = ''; disegna(); if (m === 'riunioni') caricaRiunioni(); } }, el('span', {}, modi[m][0]), el('small', {}, modi[m][1])))), el('button', { onclick: () => apri(null) }, 'Nuova persona')),
     S.modo === 'organi' ? perOrgano() : S.modo === 'persone' ? perPersona() : perRiunione());
   if (attivo === 'cerca') { const c = $('#cerca'); c.focus(); c.setSelectionRange(pos, pos); }
   if ($('nav.elenco')) $('nav.elenco').scrollTop = ny;
@@ -148,10 +148,12 @@ function perOrgano() {
       el('div', { class: 'strumenti' }, campoCerca('Cerca, anche per aggiungere'), el('div', {}, el('label', { for: 'ft' }, 'Mostra'), el('select', { id: 'ft', onchange: e => { S.tipo = e.target.value; disegna(); } }, ['', ...presenti].map(t => el('option', { value: t, selected: t === S.tipo }, t || 'Tutti')))),
         el('div', {}, el('label', { for: 'or' }, 'Ordina'), el('select', { id: 'or', onchange: e => { S.ordine = e.target.value; disegna(); } }, [['carica', 'Per carica'], ['nome', 'Per nome'], ['ente', 'Per territoriale']].map(t => el('option', { value: t[0], selected: t[0] === S.ordine }, t[1])))),
         el('button', { disabled: !mail.length, onclick: async () => { try { await navigator.clipboard.writeText(mail.join('; ')); dire(mail.length + ' indirizzi copiati. Per l\'invio usare la copia nascosta.'); } catch (e) { dire('Copia non riuscita.'); } } }, 'Copia e-mail')),
-      visti.length ? elencoOrgano(o, visti, g) : el('p', { class: 'vuoto' }, dentro.length ? 'Nessun nominativo corrisponde alla ricerca.' : 'Nessuna persona in questo organo.'),
+      visti.length ? [testate(o), elencoOrgano(o, visti, g)] : el('p', { class: 'vuoto' }, dentro.length ? 'Nessun nominativo corrisponde alla ricerca.' : 'Nessuna persona in questo organo.'),
       altri.length ? [el('h3', { class: 'giorno' }, 'Non presenti in questo organo: mettere il segno di spunta per aggiungere'), ...altri.map(p => riga(p, o))] : null,
       el('button', { class: 'largo', onclick: () => { S.tutte = !S.tutte; disegna(); } }, S.tutte ? 'Nascondi chi non è nell\'organo' : 'Mostra anche chi non è nell\'organo')));
 }
+/** Nomi delle colonne: senza, la spunta a sinistra e quella a destra si confondono. */
+const testate = o => el('div', { class: 'testate' + (o ? '' : ' pers'), 'aria-hidden': 'true' }, [o ? 'Fa parte' : '', 'Nome', o ? 'Carica' : 'Organi', 'E-mail', 'Accesso all\'app', ''].map(t => el('span', {}, t)));
 /** Per carica: gruppi con titolo. Se l'organo ne comprende un altro, quelle persone stanno in un blocco che si apre con la freccia. */
 function elencoOrgano(o, visti, g) {
   const righe = l => l.map(p => riga(p, o));
@@ -165,8 +167,8 @@ function elencoOrgano(o, visti, g) {
 }
 function perPersona() {
   const l = S.d.persone.filter(p => trova(p, S.cerca) && (!S.tipo || (S.tipo === 'si' ? p.alert : S.tipo === 'mai' ? p.alert && !p.app : !p.email))).sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
-  return el('section', { class: 'pannello' }, el('div', { class: 'strumenti' }, campoCerca('Cerca una persona'), el('div', {}, el('label', { for: 'ft' }, 'Mostra'), el('select', { id: 'ft', onchange: e => { S.tipo = e.target.value; disegna(); } }, [['', 'Tutte'], ['si', 'Con la spunta Avvisi'], ['mai', 'Con la spunta, nessun accesso'], ['no', 'Senza e-mail']].map(t => el('option', { value: t[0], selected: t[0] === S.tipo }, t[1]))))),
-    el('p', { class: 'conta' }, l.length === 1 ? '1 persona' : l.length + ' persone'), l.map(p => riga(p, null)));
+  return el('section', { class: 'pannello' }, el('div', { class: 'strumenti' }, campoCerca('Cerca una persona'), el('div', {}, el('label', { for: 'ft' }, 'Mostra'), el('select', { id: 'ft', onchange: e => { S.tipo = e.target.value; disegna(); } }, [['', 'Tutte'], ['si', 'Che possono entrare nell\'app'], ['mai', 'Abilitate, mai entrate'], ['no', 'Senza e-mail']].map(t => el('option', { value: t[0], selected: t[0] === S.tipo }, t[1]))))),
+    el('p', { class: 'conta' }, l.length === 1 ? '1 persona' : l.length + ' persone'), testate(null), l.map(p => riga(p, null)));
 }
 
 // ---------- Riunioni e risposte ----------
@@ -236,10 +238,10 @@ function apri(nome) {
   const p = nome ? S.d.persone.find(x => x.nome === nome) : { nome: '', email: '', ente: '', alert: false }, y = scheda.open && scheda.dataset.nome === nome ? scheda.scrollTop : 0;
   const c = (id, t, v, extra) => [el('label', { for: id }, t), el('input', { id, value: v, ...extra })], err = el('p', { class: 'errore', role: 'alert' });
   scheda.dataset.nome = nome || '';
-  const al = el('input', { type: 'checkbox', id: 'pa', checked: p.alert });
+  const al = el('input', { type: 'checkbox', class: 'sw', id: 'pa', checked: p.alert });
   scheda.replaceChildren(el('div', { class: 'dentro' }, el('div', { class: 'testa' }, el('h2', {}, nome || 'Nuova persona'), el('button', { 'aria-label': 'Chiudi', onclick: () => scheda.close() }, '×')),
     el('div', { class: nome ? 'affianca' : '' }, el('section', { class: 'dati' }, nome ? el('h3', {}, 'Dati personali', el('small', { class: 'agg' }, 'Aggiornati il ' + (p.data || '(data non indicata)'))) : null, ...c('pn', 'Cognome e nome', p.nome, { autocomplete: 'off' }), ...c('pe', 'E-mail', p.email, { type: 'email', autocomplete: 'off' }), ...c('pt', 'Territoriale o ente', p.ente, { autocomplete: 'off' }),
-    el('label', { class: 'avv' }, al, 'Riceve gli avvisi sull\'app'), err,
+    el('label', { class: 'avv' }, al, 'Può entrare nell\'app e ricevere gli avvisi'), err,
     el('button', { class: 'pieno', onclick: async e => {
       const v = { prima: nome || '', nome: $('#pn').value.trim().replace(/\s+/g, ' '), email: $('#pe').value.trim(), ente: $('#pt').value.trim(), alert: al.checked }; e.target.disabled = true; err.textContent = '';
       try { await (coda = coda.then(() => api('gestionePersona', v)).then(r => { S.d = r; })); scheda.dataset.nome = v.nome; disegna(); dire('Dati salvati.'); } catch (x) { coda = Promise.resolve(); err.textContent = x.message; e.target.disabled = false; }

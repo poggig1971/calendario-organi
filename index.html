@@ -17,8 +17,12 @@
 <body>
 <header>
   <div><p>ANCE Piemonte Valle d'Aosta</p><h1>Calendario Organi</h1></div>
-  <button id="apriMenu" class="tondo" aria-label="Il mio profilo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20.5c1-4 4.2-6 8-6s7 2 8 6"/></svg></button>
 </header>
+<nav id="barra" aria-label="Sezioni" hidden>
+  <button data-pag="riunioni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Riunioni</span><b id="conta" hidden></b></button>
+  <button data-pag="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.5h16M8.5 3v4M15.500 3v4"/></svg><span>Calendario</span></button>
+  <button data-pag="profilo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20.500c1-4 4.200-6 8-6s7 2 8 6"/></svg><span>Profilo</span></button>
+</nav>
 <main id="vista" tabindex="-1"></main>
 <dialog id="scheda" aria-label="Dettaglio"></dialog>
 <div id="messaggio" role="status" aria-live="polite"></div>

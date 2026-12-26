@@ -2,9 +2,10 @@
 const $ = s => document.querySelector(s), vista = $('#vista'), scheda = $('#scheda');
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const GIORNI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+const SEGRETERIA = 'info@ancepiemonte.it';
 const LIV = { REG: 'ANCE Piemonte', NAZ: 'ANCE nazionale', CONF: 'Confindustria Piemonte' }, NOV = { NUOVO: 'Nuovo', MODIFICATO: 'Modificato', ANNULLATO: 'Annullato', DOCUMENTI: 'Nuovi documenti' };
 const mem = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* memoria non disponibile */ } }, del: k => { try { localStorage.removeItem(k); } catch (e) { /* idem */ } } };
-const S = { token: mem.get('token'), dati: mem.get('dati'), modo: mem.get('modo') || 'prossimi', giorno: oggi(), fil: '', mie: mem.get('mie'), attesa: false, senzaLinea: false };
+const S = { token: mem.get('token'), dati: mem.get('dati'), pag: 'riunioni', modo: ['giorno', 'settimana', 'mese'].includes(mem.get('modo')) ? mem.get('modo') : 'mese', giorno: oggi(), fil: '', mie: mem.get('mie'), senzaLinea: false };
 
 function el(t, a, ...figli) {
   const n = document.createElement(t);
@@ -34,7 +35,7 @@ function pulisci() { S.token = S.dati = null; mem.del('token'); mem.del('dati');
 // ---------- Accesso ----------
 function modulo(titolo, testo, campo, bottone, invia, sotto) {
   const err = el('p', { class: 'errore', role: 'alert' }), b = el('button', { class: 'pieno', type: 'submit' }, bottone);
-  $('#apriMenu').hidden = true;
+  $('#barra').hidden = true;
   vista.replaceChildren(el('form', { class: 'ingresso', novalidate: true, onsubmit: async e => {
     e.preventDefault(); err.textContent = ''; b.disabled = true; b.textContent = 'Attendere…';
     try { await invia(campo.value.trim()); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; b.textContent = bottone; }
@@ -47,7 +48,7 @@ function ingresso() {
   mem.del('attesa');
   // Su iPhone l'app installata ha una memoria separata da Safari: conviene installarla prima di accedere
   if (ios && !installata && !S.browser) {
-    $('#apriMenu').hidden = true;
+    $('#barra').hidden = true;
     vista.replaceChildren(el('div', { class: 'ingresso' }, el('h2', {}, 'Installazione su iPhone'), passiIos(), el('button', { class: 'largo', onclick: () => { S.browser = true; ingresso(); } }, 'Continua senza installare')));
     return;
   }
@@ -56,7 +57,7 @@ function ingresso() {
 }
 function codice(email) {
   const c = el('input', { id: 'cod', class: 'codice', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, 'data-nome': 'Codice di 6 cifre' });
-  modulo('Codice di accesso', 'Se l\'indirizzo ' + email + ' è abilitato, il codice arriverà entro qualche minuto. Controllare anche la posta indesiderata.', c, 'Accedi',
+  modulo('Codice di accesso', 'Se l\'indirizzo ' + email + ' è abilitato, il codice arriverà entro qualche minuto. Controllare anche la posta indesiderata. In caso di mancata ricezione: ' + SEGRETERIA + '.', c, 'Accedi',
     async v => { const r = await api('entra', { email, codice: v }); S.token = r.token; mem.del('attesa'); mem.set('token', r.token); dbToken(r.token); try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* facoltativo */ } await carica(); },
     el('button', { type: 'button', class: 'largo', onclick: ingresso }, 'Cambia indirizzo o richiedi un altro codice'));
 }
@@ -109,58 +110,86 @@ async function rispondi(e, v) {
   const r = await api('rispondi', { id: e.id, risposta: v }); e.risposta = v; if (r.adesioni !== undefined) e.adesioni = r.adesioni;
   mem.set('dati', S.dati); dire(v ? 'Risposta registrata: ' + RISP[v][1].toLowerCase() + '.' : 'Risposta ritirata.'); disegna();
 }
-/** Nell'elenco: collegamento per le riunioni di oggi e risposta con un solo tocco. */
-function riga(e) {
-  const g = e.inizio.slice(0, 10), attivo = !e.annullato && mia(e) && futuro(e);
+/** Foglietto del calendario nel colore dell'organo; nelle viste di un solo giorno riporta l'ora. */
+function foglietto(e, ora) {
+  const d = gg(e.inizio);
+  return el('span', { class: 'foglio k-' + colore(e) + (ora ? ' ora' : ''), 'aria-hidden': 'true' }, ora ? el('b', {}, e.giornata ? 'Tutto il giorno' : e.inizio.slice(11)) : [el('i', {}, MESI[d.getUTCMonth()].slice(0, 3)), el('b', {}, String(d.getUTCDate())), el('i', {}, GIORNI[d.getUTCDay()].slice(0, 3))]);
+}
+const orario = e => e.giornata ? 'Intera giornata' : 'Ore ' + e.inizio.slice(11);
+const dove = e => e.luogo || (e.link ? 'Videoconferenza' : '');
+/** Riunione in elenco. Alle proprie si risponde e ci si collega senza aprirle. */
+function riga(e, ora) {
+  const attivo = !e.annullato && mia(e) && futuro(e), g = e.inizio.slice(0, 10);
   const vai = attivo && g === oggi() && /^https:\/\//.test(e.link) ? el('a', { class: 'bottone pieno', href: e.link, target: '_blank', rel: 'noopener noreferrer' }, 'Collegati') : null;
-  const chiedi = daRispondere(e) ? el('div', { class: 'rapide', role: 'group', 'aria-label': 'Partecipazione a ' + e.titolo }, Object.keys(RISP).map(k => el('button', { class: 'r-' + k, 'aria-label': RISP[k][1], onclick: async x => { const b = [...x.currentTarget.parentNode.children]; b.forEach(n => { n.disabled = true; }); try { await rispondi(e, k); } catch (y) { b.forEach(n => { n.disabled = false; }); dire(y.message); } } }, simbolo(k), RISP[k][0]))) : null;
-  return vai || chiedi ? el('div', { class: 'conazioni k-' + colore(e) }, carta(e), vai, chiedi) : carta(e);
+  const chiedi = daRispondere(e) ? el('div', { class: 'rapide', role: 'group', 'aria-label': 'Partecipazione a ' + e.titolo }, el('p', {}, 'Intende partecipare?'), Object.keys(RISP).map(k => el('button', { class: 'r-' + k, 'aria-label': RISP[k][1], onclick: async x => { const b = [...x.currentTarget.parentNode.children]; b.forEach(n => { n.disabled = true; }); try { await rispondi(e, k); } catch (y) { b.forEach(n => { n.disabled = false; }); dire(y.message); } } }, simbolo(k), RISP[k][0]))) : null;
+  return el('article', { class: 'riu' + (e.annullato ? ' via' : '') },
+    el('button', { class: 'ev', 'aria-label': e.titolo + ', ' + lungo(e.inizio) + ', ' + orario(e), onclick: () => apri(e) }, foglietto(e, ora),
+      el('span', { class: 'testo' }, el('strong', {}, e.titolo), el('span', {}, [ora ? '' : orario(e), dove(e)].filter(Boolean).join(', ')), el('small', {}, organi(e, true)),
+        e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]), RISP[e.risposta] && !e.annullato && el('span', { class: 'et r-' + e.risposta }, simbolo(e.risposta), RISP[e.risposta][1])),
+      el('span', { class: 'apri', 'aria-hidden': 'true' })), vai, chiedi);
 }
-function carta(e) {
-  return el('button', { class: 'ev k-' + colore(e) + (e.annullato ? ' via' : ''), onclick: () => apri(e) },
-    el('time', {}, e.giornata ? 'Giorno' : e.inizio.slice(11)),
-    el('span', {}, el('strong', {}, e.titolo), el('small', {}, organi(e)), e.luogo && el('small', {}, e.luogo),
-      e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]), RISP[e.risposta] && !e.annullato && el('span', { class: 'et r-' + e.risposta, 'aria-label': RISP[e.risposta][1] }, simbolo(e.risposta), RISP[e.risposta][0])));
-}
-/** Organo e, per i propri, la carica: "Commissione Prezzi, Coordinatore". */
-function organi(e) {
+/** Organo e, per i propri, la carica. In elenco il nome dell'organo non si ripete se e' gia' nel titolo. */
+function organi(e, breve) {
   if (e.livello === 'CONF') return LIV.CONF;
-  const c = {}; profilo().organi.forEach(o => { c[o.sigla] = o.carica; });
-  return e.sigle.map(s => (S.dati.organi[s] || s) + (c[s] ? ', ' + c[s] : '')).join('; ') || 'Senza organo, visibile solo alla Direzione';
+  const c = {}, t = e.titolo.toLowerCase(); profilo().organi.forEach(o => { c[o.sigla] = o.carica; });
+  return e.sigle.map(s => { const n = S.dati.organi[s] || s; return breve && t.includes(n.toLowerCase()) ? (c[s] ? 'In qualità di ' + c[s] : '') : n + (c[s] ? ', ' + c[s] : ''); }).filter(Boolean).join('; ') || (e.sigle.length ? '' : 'Senza organo, visibile solo alla Direzione');
 }
-function gruppi(lista, vuoto) {
-  if (!lista.length) return [el('p', { class: 'vuoto' }, vuoto)];
+function gruppi(lista) {
   const out = []; let g = '';
-  lista.forEach(e => { const d = e.inizio.slice(0, 10); if (d !== g) { g = d; out.push(el('h3', { class: 'giorno' }, (d === oggi() ? 'Oggi, ' : '') + (d === oggi() ? lungo(d) : maiu(lungo(d))))); } out.push(riga(e)); });
+  lista.forEach(e => { const d = e.inizio.slice(0, 10); if (d !== g) { g = d; out.push(el('h3', { class: 'giorno' }, (d === oggi() ? 'Oggi, ' : '') + (d === oggi() ? lungo(d) : maiu(lungo(d))))); } out.push(riga(e, true)); });
   return out;
 }
+function perMese(lista) {
+  const out = []; let m = '';
+  lista.forEach(e => { const x = e.inizio.slice(0, 7); if (x !== m) { m = x; out.push(el('h3', { class: 'giorno' }, maiu(MESI[gg(e.inizio).getUTCMonth()]) + ' ' + x.slice(0, 4))); } out.push(riga(e)); });
+  return out;
+}
+const vai = p => { S.pag = p; if (p !== 'calendario') S.fil = ''; disegna(); scrollTo(0, 0); };
+
 function disegna() {
   if (!S.dati) return;
-  $('#apriMenu').hidden = false;
-  const visibili = S.dati.eventi.filter(e => !soloMie() || mia(e)), tutti = filtrati(), attesa = S.dati.eventi.filter(daRispondere);
-  if (!attesa.length) S.attesa = false;
+  const n = S.dati.eventi.filter(daRispondere).length;
+  $('#barra').hidden = false;
+  document.querySelectorAll('#barra button').forEach(b => { b.setAttribute('aria-current', b.dataset.pag === S.pag ? 'page' : 'false'); });
+  $('#conta').textContent = n || ''; $('#conta').hidden = !n;
+  vista.replaceChildren(...[
+    S.senzaLinea ? el('div', { class: 'avvisoBox' }, el('p', {}, 'Connessione assente. Dati aggiornati al ' + S.dati.aggiornato.slice(8, 10) + '/' + S.dati.aggiornato.slice(5, 7) + ' alle ' + S.dati.aggiornato.slice(11) + '.')) : null,
+    S.pag === 'profilo' ? null : invito(),
+    S.pag === 'profilo' || !profilo().direttore ? null : el('div', { class: 'schede due2', role: 'group', 'aria-label': 'Appuntamenti mostrati' }, [[true, 'Le mie riunioni'], [false, S.pag === 'riunioni' ? 'Tutti gli organi' : 'Tutto il calendario']].map(([v, t]) => el('button', { 'aria-pressed': String(soloMie() === v), onclick: () => { S.mie = v; S.fil = ''; mem.set('mie', v); disegna(); } }, t))),
+    ...(S.pag === 'profilo' ? paginaProfilo() : S.pag === 'calendario' ? paginaCalendario() : paginaRiunioni())].filter(Boolean));
+}
+
+/** Prima cio' che richiede una risposta, poi tutto il resto in ordine di data. */
+function paginaRiunioni() {
+  const l = filtrati().filter(e => futuro(e) && (mia(e) && soloMie() || colore(e) !== 'al')), attesa = l.filter(daRispondere), altre = l.filter(e => !daRispondere(e));
+  if (!l.length) return [el('div', { class: 'vuoto' }, el('h2', {}, 'Nessuna riunione in programma'), el('p', {}, 'Le convocazioni degli organi di appartenenza compariranno qui.'), el('button', { onclick: () => vai('profilo') }, 'Vedi gli organi di appartenenza'))];
+  return [attesa.length ? el('h2', { class: 'sez' }, 'Da confermare', el('b', {}, String(attesa.length))) : null, ...attesa.map(e => riga(e)),
+    altre.length ? el('h2', { class: 'sez' }, attesa.length ? 'Altre riunioni' : 'Prossime riunioni') : null, ...perMese(altre)].filter(Boolean);
+}
+
+function paginaCalendario() {
+  const visibili = S.dati.eventi.filter(e => !soloMie() || mia(e)), tutti = filtrati(), modi = { mese: 'Mese', settimana: 'Settimana', giorno: 'Giorno' };
   const scelte = Object.keys(LIV).map(l => { const o = Object.keys(S.dati.organi).filter(s => s !== 'CONF' && visibili.some(e => e.livello === l && e.sigle.includes(s))); return visibili.some(e => e.livello === l) ? el('optgroup', { label: LIV[l] }, el('option', { value: '*' + l, selected: S.fil === '*' + l }, 'Tutto ' + LIV[l]), o.map(s => el('option', { value: s, selected: S.fil === s }, S.dati.organi[s]))) : null; }).filter(Boolean);
-  const modi = { prossimi: 'Prossimi', giorno: 'Giorno', settimana: 'Settimana', mese: 'Mese' };
-  const nav = (t, a, b) => el('div', { class: 'navi' }, el('button', { 'aria-label': 'Precedente', onclick: () => { S.giorno = a; disegna(); } }, '‹'), el('h2', { 'aria-live': 'polite' }, t), el('button', { 'aria-label': 'Successivo', onclick: () => { S.giorno = b; disegna(); } }, '›'), S.giorno !== oggi() ? el('button', { class: 'oggi', onclick: () => { S.giorno = oggi(); disegna(); } }, 'Torna a oggi') : null);
+  const nav = (t, a, b) => el('div', { class: 'navi' }, el('button', { 'aria-label': 'Precedente', onclick: () => { S.giorno = a; disegna(); } }, '‹'), el('div', {}, el('h2', { 'aria-live': 'polite' }, t), S.giorno !== oggi() ? el('button', { class: 'oggi', onclick: () => { S.giorno = oggi(); disegna(); } }, 'Torna a oggi') : null), el('button', { 'aria-label': 'Successivo', onclick: () => { S.giorno = b; disegna(); } }, '›'));
+  const delGiorno = () => { const l = tutti.filter(e => nelGiorno(e, S.giorno)); return l.length ? l.map(e => riga(e, true)) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa giornata.')]; };
   let corpo;
-  if (S.modo === 'giorno') corpo = [nav(maiu(lungo(S.giorno)), piu(S.giorno, -1), piu(S.giorno, 1)), ...(l => l.length ? l.map(riga) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa giornata.')])(tutti.filter(e => nelGiorno(e, S.giorno)))];
-  else if (S.modo === 'settimana') { const a = lun(S.giorno), b = piu(a, 6), da = gg(a), al = gg(b);
-    corpo = [nav('Dal ' + da.getUTCDate() + ' ' + (da.getUTCMonth() !== al.getUTCMonth() ? MESI[da.getUTCMonth()] + ' ' : '') + 'al ' + al.getUTCDate() + ' ' + MESI[al.getUTCMonth()] + ' ' + al.getUTCFullYear(), piu(a, -7), piu(a, 7)), ...gruppi(tutti.filter(e => e.inizio.slice(0, 10) >= a && e.inizio.slice(0, 10) <= b), 'Nessun appuntamento in questa settimana.')]; }
-  else if (S.modo === 'mese') { const p = S.giorno.slice(0, 8) + '01', d = gg(p), fine = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(), mm = n => iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1, 12)));
+  if (S.modo === 'giorno') corpo = [nav(maiu(lungo(S.giorno)), piu(S.giorno, -1), piu(S.giorno, 1)), ...delGiorno()];
+  else if (S.modo === 'settimana') {
+    const a = lun(S.giorno), b = piu(a, 6), da = gg(a), al = gg(b), l = tutti.filter(e => e.inizio.slice(0, 10) >= a && e.inizio.slice(0, 10) <= b);
+    corpo = [nav('Dal ' + da.getUTCDate() + ' ' + (da.getUTCMonth() !== al.getUTCMonth() ? MESI[da.getUTCMonth()] + ' ' : '') + 'al ' + al.getUTCDate() + ' ' + MESI[al.getUTCMonth()] + ' ' + al.getUTCFullYear(), piu(a, -7), piu(a, 7)), ...(l.length ? gruppi(l) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa settimana.')])];
+  } else {
+    const p = S.giorno.slice(0, 8) + '01', d = gg(p), fine = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(), mm = n => iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1, 12)));
     const g = el('div', { class: 'mese' }, ['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(x => el('span', { 'aria-hidden': 'true' }, x)));
     for (let i = (d.getUTCDay() + 6) % 7; i > 0; i--) g.append(el('span'));
-    for (let i = 1; i <= fine; i++) { const x = p.slice(0, 8) + String(i).padStart(2, '0'), l = tutti.filter(e => nelGiorno(e, x) && !e.annullato), n = l.length;
-      g.append(el('button', { class: (n ? 'pieni ' : '') + (x === oggi() ? 'oggi' : ''), 'aria-pressed': String(x === S.giorno), 'aria-label': lungo(x) + ', ' + (n === 1 ? '1 appuntamento' : n + ' appuntamenti'), onclick: () => { S.giorno = x; disegna(); } }, String(i), n ? el('i', { class: 'punti' }, l.slice(0, n > 4 ? 3 : 4).map(e => el('i', { class: 'punto k-' + colore(e) })), n > 4 ? '+' + (n - 3) : null) : null)); }
-    corpo = [nav(maiu(MESI[d.getUTCMonth()]) + ' ' + d.getUTCFullYear(), mm(-1), mm(1)), g, el('h3', { class: 'giorno' }, maiu(lungo(S.giorno))), ...(l => l.length ? l.map(riga) : [el('p', { class: 'vuoto' }, 'Nessun appuntamento in questa giornata.')])(tutti.filter(e => nelGiorno(e, S.giorno)))]; }
-  else corpo = gruppi(tutti.filter(e => futuro(e) && (!S.attesa || daRispondere(e))), S.fil ? 'Nessuna riunione in programma con il filtro scelto.' : 'Al momento non sono in programma riunioni per gli organi di appartenenza. Le nuove convocazioni compariranno qui.');
-  vista.replaceChildren(
-    S.senzaLinea ? el('div', { class: 'avvisoBox' }, el('p', {}, 'Connessione assente. Dati aggiornati al ' + S.dati.aggiornato.slice(8, 10) + '/' + S.dati.aggiornato.slice(5, 7) + ' alle ' + S.dati.aggiornato.slice(11) + '.')) : '', invito() || '',
-    el('button', { class: 'io', onclick: apriProfilo }, el('span', {}, el('strong', {}, S.dati.nome), el('small', {}, (n => n === 1 ? 'Fa parte di 1 organo' : 'Fa parte di ' + n + ' organi')(profilo().organi.length))), el('span', { class: 'vai' }, 'Il mio profilo')),
-    el('div', { class: 'schede', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; mem.set('modo', m); if (m !== 'prossimi' && S.giorno < oggi()) S.giorno = oggi(); disegna(); } }, modi[m]))),
-    profilo().direttore ? el('div', { class: 'schede due2', role: 'group', 'aria-label': 'Appuntamenti mostrati' }, [[true, 'Le mie riunioni'], [false, 'Tutto il calendario']].map(([v, t]) => el('button', { 'aria-pressed': String(soloMie() === v), onclick: () => { S.mie = v; S.fil = ''; S.attesa = false; mem.set('mie', v); disegna(); } }, t))) : '',
-    visibili.length && (scelte.length > 1 || scelte[0].children.length > 2) ? el('div', { class: 'filtro' }, el('label', { for: 'fo' }, 'Mostra'), el('select', { id: 'fo', onchange: x => { S.fil = x.target.value; disegna(); } }, el('option', { value: '' }, 'Tutti gli organi'), scelte)) : '',
-    S.modo === 'prossimi' && attesa.length ? el('button', { class: 'daRisp', 'aria-pressed': String(S.attesa), onclick: () => { S.attesa = !S.attesa; S.fil = ''; disegna(); } }, el('b', {}, String(attesa.length)), S.attesa ? 'Mostra tutte le riunioni' : attesa.length === 1 ? 'riunione in attesa di risposta' : 'riunioni in attesa di risposta') : '',
-    ...corpo, S.dati.eventi.length ? legenda() : '');
+    for (let i = 1; i <= fine; i++) {
+      const x = p.slice(0, 8) + String(i).padStart(2, '0'), l = tutti.filter(e => nelGiorno(e, x) && !e.annullato), n = l.length;
+      g.append(el('button', { class: (n ? 'pieni ' : '') + (x === oggi() ? 'oggi' : ''), 'aria-pressed': String(x === S.giorno), 'aria-label': lungo(x) + ', ' + (n === 1 ? '1 appuntamento' : n + ' appuntamenti'), onclick: () => { S.giorno = x; disegna(); } }, String(i), n ? el('i', { class: 'punti' }, l.slice(0, n > 4 ? 3 : 4).map(e => el('i', { class: 'punto k-' + colore(e) })), n > 4 ? '+' + (n - 3) : null) : null));
+    }
+    corpo = [nav(maiu(MESI[d.getUTCMonth()]) + ' ' + d.getUTCFullYear(), mm(-1), mm(1)), g, el('h3', { class: 'giorno' }, maiu(lungo(S.giorno))), ...delGiorno()];
+  }
+  return [el('div', { class: 'schede tre3', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; mem.set('modo', m); disegna(); } }, modi[m]))),
+    visibili.length && (scelte.length > 1 || scelte[0].children.length > 2) ? el('div', { class: 'filtro' }, el('label', { for: 'fo' }, 'Mostra'), el('select', { id: 'fo', onchange: x => { S.fil = x.target.value; disegna(); } }, el('option', { value: '' }, 'Tutti gli organi'), scelte)) : null,
+    ...corpo, S.dati.eventi.length ? legenda() : null].filter(Boolean);
 }
 
 // ---------- Scheda della riunione ----------
@@ -172,14 +201,15 @@ function apri(e) {
   const ris = v => async x => { const b = x.currentTarget; b.disabled = true; try { await rispondi(e, e.risposta === v ? '' : v); apri(e); } catch (y) { b.disabled = false; dire(y.message); } };
   mostra(e.titolo,
     e.novita && el('span', { class: 'et ' + e.novita }, NOV[e.novita]),
-    el('dl', {}, voce('Data', maiu(lungo(e.inizio))), voce('Orario', e.giornata ? 'Intera giornata' : e.inizio.slice(11) + (e.fine > e.inizio && stesso ? ' - ' + e.fine.slice(11) : '')), voce('Organo', organi(e)), e.livello !== 'CONF' && e.sigle.length ? voce('Livello', LIV[e.livello]) : null, voce('Luogo', e.luogo || (e.link ? 'Videoconferenza' : '')), voce('ID riunione', e.idRiunione), voce('Codice d\'accesso', e.codice),
-      e.adesioni ? voce('Risposte ricevute', e.adesioni.si + ' in presenza, ' + (e.adesioni.video || 0) + ' in video, ' + e.adesioni.no + ' assenti') : null),
-    e.annullato ? el('p', { class: 'errore' }, 'La riunione è stata annullata.') : el('div', { class: 'pila' },
-      /^https:\/\//.test(e.link) && !passato ? el('a', { class: 'bottone pieno', href: e.link, target: '_blank', rel: 'noopener noreferrer' }, 'Collegati alla riunione') : null,
-      passato ? null : el('div', { class: 'tre', role: 'group', 'aria-label': 'Partecipazione' }, el('p', {}, 'Partecipazione'), Object.keys(RISP).map(k => el('button', { class: 'r-' + k, 'aria-label': RISP[k][1], 'aria-pressed': String(e.risposta === k), onclick: ris(k) }, simbolo(k), RISP[k][0]))),
-      passato ? null : el('button', { onclick: () => ics(e) }, 'Aggiungi al mio calendario')),
+    el('p', { class: 'quando' }, el('strong', {}, maiu(lungo(e.inizio))), el('span', {}, orario(e) + (!e.giornata && e.fine > e.inizio && stesso ? ' - ' + e.fine.slice(11) : '')), dove(e) ? el('span', {}, dove(e)) : null),
+    e.annullato ? el('p', { class: 'errore' }, 'La riunione è stata annullata.') : passato ? null : el('div', { class: 'pila' },
+      /^https:\/\//.test(e.link) ? el('a', { class: 'bottone pieno', href: e.link, target: '_blank', rel: 'noopener noreferrer' }, 'Collegati alla riunione') : null,
+      el('div', { class: 'tre', role: 'group', 'aria-label': 'Partecipazione' }, el('p', {}, e.risposta ? 'Risposta data. Un altro tocco la ritira.' : 'Intende partecipare?'), Object.keys(RISP).map(k => el('button', { class: 'r-' + k, 'aria-label': RISP[k][1], 'aria-pressed': String(e.risposta === k), onclick: ris(k) }, simbolo(k), RISP[k][0])))),
     e.documenti.length ? el('h3', {}, 'Documenti') : null,
-    e.documenti.length ? el('div', { class: 'pila' }, e.documenti.map(d => el('button', { class: 'doc', onclick: x => scarica(e, d, x.currentTarget) }, d.nome))) : null);
+    e.documenti.length ? el('div', { class: 'pila' }, e.documenti.map(d => el('button', { class: 'doc', onclick: x => scarica(e, d, x.currentTarget) }, d.nome))) : null,
+    el('dl', {}, voce('Organo e carica', organi(e)), e.livello !== 'CONF' && e.sigle.length ? voce('Livello', LIV[e.livello]) : null, voce('ID riunione', e.idRiunione), voce('Codice d\'accesso', e.codice),
+      e.adesioni ? voce('Risposte ricevute', e.adesioni.si + ' in presenza, ' + (e.adesioni.video || 0) + ' in video, ' + e.adesioni.no + ' assenti') : null),
+    e.annullato || passato ? null : el('button', { class: 'largo', onclick: () => ics(e) }, 'Aggiungi al mio calendario'));
 }
 async function salva(blob, nome) {
   const f = new File([blob], nome, { type: blob.type });
@@ -209,9 +239,10 @@ function ics(e) {
 const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), installata = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let proposta = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); proposta = e; disegna(); });
 function invito() {
-  if (ios && !installata) return el('div', { class: 'avvisoBox' }, el('p', {}, 'Per ricevere gli avvisi è necessario aggiungere l\'app alla schermata Home.'), el('button', { onclick: guidaIos }, 'Come fare'));
-  if (proposta && !installata) return el('div', { class: 'avvisoBox' }, el('p', {}, 'L\'app può essere aggiunta alla schermata Home.'), el('button', { onclick: async () => { const p = proposta; proposta = null; await p.prompt(); disegna(); } }, 'Installa l\'app'));
-  if (S.dati.alert && 'Notification' in self && 'PushManager' in self && Notification.permission === 'default') return el('div', { class: 'avvisoBox' }, el('p', {}, 'Gli avvisi per nuovi appuntamenti, modifiche e annullamenti non sono ancora attivi.'), el('button', { onclick: attiva }, 'Attiva gli avvisi'));
+  const box = (t, b, f) => el('button', { class: 'invito', onclick: f }, el('span', {}, t), el('b', {}, b));
+  if (ios && !installata) return box('Per ricevere gli avvisi occorre installare l\'app.', 'Come fare', guidaIos);
+  if (proposta && !installata) return box('L\'app può essere installata sul telefono.', 'Installa', async () => { const p = proposta; proposta = null; await p.prompt(); disegna(); });
+  if (S.dati.alert && 'Notification' in self && 'PushManager' in self && Notification.permission === 'default') return box('Avvisi per nuove riunioni e modifiche non attivi.', 'Attiva', attiva);
   return null;
 }
 function guidaIos() { mostra('Aggiungere l\'app alla schermata Home', passiIos()); }
@@ -228,23 +259,21 @@ async function iscrivi() {
   if (!s) { const k = (await api('config')).chiave.replace(/-/g, '+').replace(/_/g, '/'); s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(k), c => c.charCodeAt(0)) }); }
   await api('dispositivo', { endpoint: s.endpoint }); mem.set('iscritto', Date.now());
 }
-const SEGRETERIA = 'info@ancepiemonte.it';
 /** Profilo: chi e', di quali organi fa parte, con quale carica e quando si riuniscono. */
-function apriProfilo() {
+function paginaProfilo() {
   const p = profilo(), n = !('Notification' in self) ? 'Non disponibili su questo dispositivo' : !S.dati.alert ? 'Non abilitati dalla segreteria' : Notification.permission === 'granted' ? 'Attivi su questo dispositivo' : Notification.permission === 'denied' ? 'Bloccati nelle impostazioni del telefono' : 'Da attivare';
   const voce = (t, d) => d ? el('div', {}, el('dt', {}, t), el('dd', {}, d)) : null;
   const prossima = o => S.dati.eventi.find(e => !e.annullato && futuro(e) && (o.livello === 'CONF' ? e.livello === 'CONF' : e.sigle.includes(o.sigla)));
-  mostra(S.dati.nome,
-    el('dl', {}, voce('E-mail di accesso', p.email), voce('Territoriale o ente', p.ente), voce('Avvisi', n)),
-    el('h3', {}, 'Organi e commissioni di appartenenza'),
-    p.organi.length ? Object.keys(LIV).map(l => { const x = p.organi.filter(o => o.livello === l); return x.length ? [el('p', { class: 'livello' }, LIV[l]), el('ul', { class: 'miei' }, x.map(o => { const e = prossima(o);
-      return el('li', { class: 'k-' + colore({ titolo: '', sigle: [o.sigla], livello: l }) }, el('strong', {}, o.nome), el('span', {}, o.carica), e ? el('button', { onclick: () => apri(e) }, 'Prossima riunione: ' + gg(e.inizio).getUTCDate() + ' ' + MESI[gg(e.inizio).getUTCMonth()] + ' ' + e.inizio.slice(0, 4)) : el('small', {}, 'Nessuna riunione in programma')); }))] : null; }) : el('p', { class: 'tenue' }, 'Nessun organo associato a questo indirizzo.'),
+  return [el('h2', { class: 'nome' }, S.dati.nome), el('h3', { class: 'giorno' }, p.organi.length === 1 ? 'Fa parte di 1 organo' : 'Fa parte di ' + p.organi.length + ' organi'),
+    ...[p.organi.length ? Object.keys(LIV).map(l => { const x = p.organi.filter(o => o.livello === l); return x.length ? [el('p', { class: 'livello' }, LIV[l]), el('ul', { class: 'miei' }, x.map(o => { const e = prossima(o);
+      return el('li', { class: 'k-' + colore({ titolo: '', sigle: [o.sigla], livello: l }) }, el('strong', {}, o.nome), el('span', {}, o.carica), e ? el('button', { onclick: () => apri(e) }, 'Prossima riunione: ' + gg(e.inizio).getUTCDate() + ' ' + MESI[gg(e.inizio).getUTCMonth()] + ' ' + e.inizio.slice(0, 4)) : el('small', {}, 'Nessuna riunione in programma')); }))] : null; }) : el('p', { class: 'tenue' }, 'Nessun organo associato a questo indirizzo.')].flat(Infinity).filter(Boolean),
+    el('h3', { class: 'giorno' }, 'Dati e avvisi'), el('dl', {}, voce('E-mail di accesso', p.email), voce('Territoriale o ente', p.ente), voce('Avvisi', n)),
     el('p', { class: 'tenue' }, 'Per correggere i dati o le cariche: ', el('a', { href: 'mailto:' + SEGRETERIA + '?subject=' + encodeURIComponent('Calendario Organi: aggiornamento dati di ' + S.dati.nome) }, SEGRETERIA)),
-    el('div', { class: 'pila' }, S.dati.alert && 'Notification' in self && Notification.permission === 'default' && (!ios || installata) ? el('button', { onclick: () => { scheda.close(); attiva(); } }, 'Attiva gli avvisi') : null, ios && !installata ? el('button', { onclick: guidaIos }, 'Aggiungi alla schermata Home') : null,
-      el('button', { onclick: () => { scheda.close(); carica(); } }, 'Aggiorna ora'),
-      el('button', { onclick: async () => { try { await api('esci'); } catch (e) { if (e.rete) { dire(e.message); return; } } try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (e) { /* nessuna iscrizione */ } pulisci(); ingresso(); } }, 'Esci da questo dispositivo')));
+    el('div', { class: 'pila' }, S.dati.alert && 'Notification' in self && Notification.permission === 'default' && (!ios || installata) ? el('button', { onclick: attiva }, 'Attiva gli avvisi') : null, ios && !installata ? el('button', { onclick: guidaIos }, 'Aggiungi alla schermata Home') : null,
+      el('button', { onclick: async () => { await carica(); dire('Dati aggiornati.'); } }, 'Aggiorna ora'),
+      el('button', { onclick: async () => { try { await api('esci'); } catch (e) { if (e.rete) { dire(e.message); return; } } try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (e) { /* nessuna iscrizione */ } pulisci(); S.pag = 'riunioni'; ingresso(); } }, 'Esci da questo dispositivo'))];
 }
-$('#apriMenu').addEventListener('click', apriProfilo);
+document.querySelectorAll('#barra button').forEach(b => b.addEventListener('click', () => vai(b.dataset.pag)));
 function daIndirizzo(id) { const x = id || decodeURIComponent(location.hash.slice(1)); if (!x || !S.dati) return; if (location.hash) history.replaceState(null, '', location.pathname); const e = S.dati.eventi.find(y => y.id === x); if (e) apri(e); }
 
 if ('serviceWorker' in navigator) {
