@@ -34,7 +34,10 @@ function gruppo(p, c) {
 // Date del foglio nel formato gg/mm/aaaa: vale la piu' recente fra dati personali e incarico
 const chiave = d => /^\d{2}\/\d{2}\/\d{4}$/.test(d || '') ? d.split('/').reverse().join('') : '';
 const recente = (a, b) => (chiave(b) > chiave(a) ? b : a) || '';
-let tMsg; function dire(t, annulla) { const m = $('#messaggio'); m.replaceChildren(el('span', {}, t), annulla ? el('button', { onclick: () => { m.classList.remove('su'); annulla(); } }, 'Annulla') : ''); m.classList.add('su'); clearTimeout(tMsg); tMsg = setTimeout(() => m.classList.remove('su'), annulla ? 9000 : 4500); }
+let tMsg; const msg = $('#messaggio');
+/** Il messaggio va dentro la scheda quando e' aperta, altrimenti resterebbe coperto. */
+function posa() { (scheda.open ? scheda : document.body).append(msg); }
+function dire(t, annulla) { const m = msg; posa(); m.replaceChildren(el('span', {}, t), annulla ? el('button', { onclick: () => { m.classList.remove('su'); annulla(); } }, 'Annulla') : ''); m.classList.add('su'); clearTimeout(tMsg); tMsg = setTimeout(() => m.classList.remove('su'), annulla ? 9000 : 4500); }
 
 async function api(azione, dati) {
   let r;
@@ -86,14 +89,21 @@ function metti(p, o, carica, conferma) {
 function togli(p, o) { const c = di(o.sigla, p.nome).carica; return salva('gestioneIncarico', { nome: p.nome, sigla: o.sigla, attivo: false }, 'Tolto da ' + o.nome + ': ' + p.nome + '.', () => metti(p, o, c, true)); }
 function persona(p, cambi, ok) { return salva('gestionePersona', { prima: p.nome, nome: p.nome, email: p.email, ente: p.ente, alert: p.alert, ...cambi }, ok); }
 
+/** Casella della carica: se il testo non ci sta, viene riportato per intero sotto la casella. */
+function casella(classe, i, etichetta, cambia) {
+  return el('div', { class: classe }, el('input', { list: 'cariche', value: i.carica, title: i.carica, 'aria-label': etichetta, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) cambia(v); else e.target.value = i.carica; } }), el('small', { class: 'intera', 'aria-hidden': 'true' }, i.carica));
+}
+function intere() { const t = [...document.querySelectorAll('.intera')].map(n => [n, n.previousSibling.scrollWidth > n.previousSibling.clientWidth + 1]); t.forEach(([n, su]) => n.classList.toggle('su', su)); }
+addEventListener('resize', intere);
+
 function riga(p, o) {
-  const i = o && di(o.sigla, p.nome), n = S.d.incarichi.filter(x => x.nome === p.nome).length, r = el('div', { class: 'r' + (o && !i ? ' fuori' : ''), role: 'group', 'aria-label': p.nome });
+  const i = o && di(o.sigla, p.nome), n = S.d.incarichi.filter(x => x.nome === p.nome).length, r = el('div', { class: 'r' + (o ? i ? '' : ' fuori' : ' pers'), role: 'group', 'aria-label': p.nome });
   const blocca = f => { r.classList.add('salva'); return f; };
   r.append(
     o ? el('input', { type: 'checkbox', checked: !!i, 'aria-label': p.nome + ' in ' + o.nome, onchange: e => blocca(e.target.checked ? metti(p, o, { Invitati: 'Invitato', Esperti: 'Esperto', 'Direttori e funzionari': 'Funzionario' }[S.tipo] || 'Componente') : togli(p, o)) }) : el('span'),
     el('div', {}, el('strong', {}, p.nome), el('small', {}, [p.ente, o ? '' : n === 1 ? '1 organo' : n + ' organi'].filter(Boolean).join(', ')),
       el('small', { class: 'agg', title: 'Dati personali: ' + (p.data || 'data non indicata') + (i && i.data ? '. Incarico: ' + i.data : '') }, 'Aggiornato il ' + (recente(p.data, i && i.data) || '(data non indicata)')), i && i.stato === 'DA VERIFICARE' ? el('div', {}, el('span', { class: 'et MODIFICATO', title: i.note }, 'Da verificare'), ' ', el('button', { class: 'conf', title: i.note, onclick: () => blocca(metti(p, o, i.carica, true)) }, 'Conferma')) : null),
-    i ? el('input', { class: 'c', list: 'cariche', value: i.carica, title: i.carica, 'aria-label': 'Carica di ' + p.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) blocca(metti(p, o, v)); else e.target.value = i.carica; } }) : el('span', { class: 'c' }),
+    i ? casella('c', i, 'Carica di ' + p.nome, v => blocca(metti(p, o, v))) : el('span', { class: 'c' + (o ? '' : ' elencati') }, o ? '' : S.d.organi.filter(x => di(x.sigla, p.nome)).map(x => x.nome).join(', ')),
     el('input', { class: 'm' + (p.email ? '' : ' manca'), type: 'email', value: p.email, placeholder: 'E-mail mancante', 'aria-label': 'E-mail di ' + p.nome, onchange: e => blocca(persona(p, { email: e.target.value.trim(), alert: p.alert && !!e.target.value.trim() }, 'E-mail di ' + p.nome + ' aggiornata.')) }),
     el('label', { class: 'avv' }, el('input', { type: 'checkbox', checked: p.alert, 'aria-label': 'Avvisi a ' + p.nome, onchange: e => blocca(persona(p, { alert: e.target.checked }, 'Avvisi ' + (e.target.checked ? 'attivati' : 'disattivati') + ' per ' + p.nome + '.')) }), 'Avvisi'),
     el('button', { class: 'sch', onclick: () => apri(p.nome) }, 'Scheda'));
@@ -111,7 +121,7 @@ function disegna() {
     S.modo === 'organi' ? perOrgano() : perPersona());
   if (attivo === 'cerca') { const c = $('#cerca'); c.focus(); c.setSelectionRange(pos, pos); }
   if ($('nav.elenco')) $('nav.elenco').scrollTop = ny;
-  scrollTo(0, y);
+  scrollTo(0, y); intere();
   if (scheda.open && scheda.dataset.nome) { if (S.d.persone.some(p => p.nome === scheda.dataset.nome)) apri(scheda.dataset.nome); else scheda.close(); }
 }
 function campoCerca(nome) { return el('div', {}, el('label', { for: 'cerca' }, nome), el('input', { id: 'cerca', type: 'search', value: S.cerca, autocomplete: 'off', placeholder: 'Nome, e-mail o territoriale', oninput: e => { S.cerca = e.target.value; disegna(); } })); }
@@ -154,26 +164,34 @@ function perPersona() {
 }
 
 // ---------- Scheda della persona ----------
+/** Prima gli organi di cui la persona fa parte, con la carica; poi, in forma compatta, quelli in cui aggiungerla. */
+function organiDi(p) {
+  const suoi = S.d.organi.filter(o => di(o.sigla, p.nome)), altri = S.d.organi.filter(o => !di(o.sigla, p.nome));
+  const spunta = (o, si) => el('input', { type: 'checkbox', id: 'x' + o.sigla, checked: si, onchange: e => e.target.checked ? metti(p, o, 'Componente') : togli(p, o) });
+  const perLivello = (l, f) => Object.keys(LIV).map(k => { const x = l.filter(o => o.livello === k); return x.length ? [el('p', { class: 'livello' }, LIV[k]), f(x)] : null; });
+  return el('section', { class: 'suoi' },
+    el('h3', {}, 'Fa parte di ' + (suoi.length === 1 ? '1 organo' : suoi.length + ' organi')),
+    suoi.length ? perLivello(suoi, l => el('div', { class: 'orgs' }, l.map(o => { const i = di(o.sigla, p.nome); return el('div', { class: 'o' }, spunta(o, true), el('label', { for: 'x' + o.sigla }, o.nome, i.data ? el('small', { class: 'agg' }, 'Aggiornato il ' + i.data) : null), casella('ca', i, 'Carica in ' + o.nome, v => metti(p, o, v))); }))) : el('p', { class: 'tenue' }, 'Nessun organo.'),
+    altri.length ? [el('h3', {}, 'Aggiungi ad altri organi'), perLivello(altri, l => el('div', { class: 'altri' }, l.map(o => el('div', { class: 'a' }, spunta(o, false), el('label', { for: 'x' + o.sigla }, o.nome)))))] : null);
+}
 function apri(nome) {
   const p = nome ? S.d.persone.find(x => x.nome === nome) : { nome: '', email: '', ente: '', alert: false }, y = scheda.open && scheda.dataset.nome === nome ? scheda.scrollTop : 0;
   const c = (id, t, v, extra) => [el('label', { for: id }, t), el('input', { id, value: v, ...extra })], err = el('p', { class: 'errore', role: 'alert' });
   scheda.dataset.nome = nome || '';
   const al = el('input', { type: 'checkbox', id: 'pa', checked: p.alert });
   scheda.replaceChildren(el('div', { class: 'dentro' }, el('div', { class: 'testa' }, el('h2', {}, nome || 'Nuova persona'), el('button', { 'aria-label': 'Chiudi', onclick: () => scheda.close() }, '×')),
-    nome ? el('p', { class: 'tenue' }, 'Dati personali aggiornati il ' + (p.data || '(data non indicata)')) : null,
-    ...c('pn', 'Cognome e nome', p.nome, { autocomplete: 'off' }), ...c('pe', 'E-mail', p.email, { type: 'email', autocomplete: 'off' }), ...c('pt', 'Territoriale o ente', p.ente, { autocomplete: 'off' }),
+    el('div', { class: nome ? 'affianca' : '' }, el('section', { class: 'dati' }, nome ? el('h3', {}, 'Dati personali', el('small', { class: 'agg' }, 'Aggiornati il ' + (p.data || '(data non indicata)'))) : null, ...c('pn', 'Cognome e nome', p.nome, { autocomplete: 'off' }), ...c('pe', 'E-mail', p.email, { type: 'email', autocomplete: 'off' }), ...c('pt', 'Territoriale o ente', p.ente, { autocomplete: 'off' }),
     el('label', { class: 'avv' }, al, 'Riceve gli avvisi sull\'app'), err,
     el('button', { class: 'pieno', onclick: async e => {
       const v = { prima: nome || '', nome: $('#pn').value.trim().replace(/\s+/g, ' '), email: $('#pe').value.trim(), ente: $('#pt').value.trim(), alert: al.checked }; e.target.disabled = true; err.textContent = '';
       try { await (coda = coda.then(() => api('gestionePersona', v)).then(r => { S.d = r; })); scheda.dataset.nome = v.nome; disegna(); dire('Dati salvati.'); } catch (x) { coda = Promise.resolve(); err.textContent = x.message; e.target.disabled = false; }
     } }, nome ? 'Salva i dati' : 'Crea la persona'),
-    nome ? [el('h3', {}, 'Organi e commissioni'), Object.keys(LIV).map(l => [el('p', { class: 'tenue' }, LIV[l]), el('div', { class: 'orgs' }, S.d.organi.filter(o => o.livello === l).map(o => { const i = di(o.sigla, nome), id = 'x' + o.sigla;
-      return el('div', { class: 'o' }, el('input', { type: 'checkbox', id, checked: !!i, onchange: e => e.target.checked ? metti(p, o, 'Componente') : togli(p, o) }), el('label', { for: id }, o.nome, i && i.data ? el('small', { class: 'agg' }, 'Aggiornato il ' + i.data) : null), i ? el('input', { list: 'cariche', value: i.carica, 'aria-label': 'Carica in ' + o.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) metti(p, o, v); else e.target.value = i.carica; } }) : el('span')); }))]),
-      el('h3', {}, 'Eliminazione'), el('button', { class: 'largo rosso', onclick: async () => { if (confirm('Eliminare ' + nome + ' dall\'elenco e da tutti gli organi?') && await salva('gestioneElimina', { nome }, 'Eliminazione effettuata: ' + nome + '.')) scheda.close(); } }, 'Elimina dall\'elenco')] : el('p', { class: 'tenue' }, 'Dopo il salvataggio sarà possibile scegliere gli organi.')));
+    nome ? el('div', { class: 'elimina' }, el('button', { class: 'largo rosso', onclick: async () => { if (confirm('Eliminare ' + nome + ' dall\'elenco e da tutti gli organi?') && await salva('gestioneElimina', { nome }, 'Eliminazione effettuata: ' + nome + '.')) scheda.close(); } }, 'Elimina dall\'elenco')) : el('p', { class: 'tenue' }, 'Dopo il salvataggio sarà possibile scegliere gli organi.')),
+    nome ? organiDi(p) : null)));
   if (!scheda.open) scheda.showModal();
-  scheda.scrollTop = y;
+  scheda.scrollTop = y; intere(); posa();
 }
-scheda.addEventListener('close', () => { scheda.dataset.nome = ''; });
+scheda.addEventListener('close', () => { scheda.dataset.nome = ''; posa(); });
 $('#esci').addEventListener('click', async () => { try { await api('esci'); } catch (e) { /* il gettone viene comunque dimenticato */ } fuori(); ingresso(); });
 if (!/^https?:\/\//.test(self.APP_API)) vista.replaceChildren(el('p', { class: 'vuoto' }, 'Configurazione incompleta: inserire l\'indirizzo del servizio nel file config.js.'));
 else if (S.token) carica(); else ingresso();
