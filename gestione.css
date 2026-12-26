@@ -8,7 +8,7 @@ nav.elenco button{width:100%;border:0;justify-content:space-between;gap:10px;tex
 nav.elenco button[aria-current=true]{background:var(--blu);color:#fff}nav.elenco b{font-variant-numeric:tabular-nums}
 .solo{display:none;margin-bottom:12px}
 .pannello h2{margin:0;font-size:1.375rem;line-height:1.25}.conta{margin:2px 0 12px;color:var(--tenue)}
-.strumenti{display:grid;grid-template-columns:minmax(0,1fr) 190px auto;gap:10px;margin-bottom:12px}.strumenti label{margin:0;font-size:.875rem;font-weight:500;color:var(--tenue)}.strumenti button{align-self:end}
+.strumenti{display:grid;grid-template-columns:minmax(0,1fr) 180px 165px auto;gap:10px;margin-bottom:12px}.strumenti label{margin:0;font-size:.875rem;font-weight:500;color:var(--tenue)}.strumenti button{align-self:end}
 input[type=checkbox]{width:26px;height:26px;min-height:0;accent-color:var(--blu);flex:none;margin:0;cursor:pointer}
 .r{display:grid;grid-template-columns:30px minmax(150px,1.1fr) minmax(140px,1fr) minmax(190px,1.4fr) 92px 84px;gap:12px;align-items:center;background:var(--carta);border:1px solid var(--riga);border-radius:10px;padding:8px 12px;margin-bottom:6px}
 .r.fuori{background:transparent;border-style:dashed}.r.salva{opacity:.6}
@@ -24,3 +24,8 @@ dialog{width:min(100%,720px)}
 @media(max-width:1000px){.colonne{grid-template-columns:minmax(0,1fr)}nav.elenco{display:none}.solo{display:block}}
 @media(max-width:760px){.strumenti{grid-template-columns:1fr 1fr}.strumenti>:first-child{grid-column:1/-1}.r{grid-template-columns:30px minmax(0,1fr) auto}.r>.c,.r>.m{grid-column:2/-1}.r>.avv{grid-column:2}.r>.sch{grid-column:3;grid-row:1}}
 small.agg{display:block;color:var(--tenue);font-size:.8125rem;font-weight:400;font-variant-numeric:tabular-nums}
+.gruppo{display:flex;gap:8px;align-items:baseline;margin:18px 0 6px;font-size:1rem;color:var(--blu)}.gruppo b,.blocco b{font-variant-numeric:tabular-nums;font-weight:500;color:var(--tenue)}
+.blocco{width:100%;display:flex;gap:10px;align-items:center;justify-content:flex-start;text-align:left;min-height:52px;margin:6px 0}
+.freccia{width:9px;height:9px;border-right:2.5px solid var(--blu);border-bottom:2.5px solid var(--blu);transform:rotate(-45deg);flex:none;margin:0 4px}.blocco[aria-expanded=true] .freccia{transform:rotate(45deg)}
+.interno{border-left:3px solid var(--riga);padding-left:12px;margin-bottom:14px}.interno .gruppo:first-child{margin-top:8px}
+@media(max-width:760px){.interno{padding-left:8px}}

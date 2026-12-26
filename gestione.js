@@ -1,9 +1,9 @@
 'use strict';
 const $ = s => document.querySelector(s), vista = $('#vista'), scheda = $('#scheda');
-const LIV = { REG: 'ANCE Piemonte', NAZ: 'ANCE nazionale', CONF: 'Confindustria Piemonte' }, CARICHE = ['Componente', 'Invitato', 'Esperto', 'Presidente', 'Vice Presidente', 'Coordinatore', 'Direttore'];
+const LIV = { REG: 'ANCE Piemonte', NAZ: 'ANCE nazionale', CONF: 'Confindustria Piemonte' }, CARICHE = ['Componente', 'Invitato', 'Esperto', 'Presidente', 'Vice Presidente', 'Presidente Associazione Territoriale', 'Coordinatore', 'Tesoriere', 'Direttore', 'Funzionario'];
 // La sessione dura i giorni previsti in configurazione, oppure fino a Esci
 const mem = { get: () => { try { return localStorage.getItem('gestione'); } catch (e) { return null; } }, set: v => { try { v ? localStorage.setItem('gestione', v) : localStorage.removeItem('gestione'); } catch (e) { /* memoria non disponibile */ } } };
-const S = { token: mem.get(), d: null, modo: 'organi', org: '', cerca: '', tipo: '', tutte: false };
+const S = { token: mem.get(), d: null, modo: 'organi', org: '', cerca: '', tipo: '', tutte: false, ordine: 'carica', aperti: {} };
 
 function el(t, a, ...figli) {
   const n = document.createElement(t);
@@ -12,9 +12,25 @@ function el(t, a, ...figli) {
 }
 const piano = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const trova = (p, q) => piano(q).split(/\s+/).every(w => piano(p.nome + ' ' + p.email + ' ' + p.ente).includes(w));
-const tipo = c => /invitat/i.test(c) ? 'Invitati' : /espert/i.test(c) ? 'Esperti' : 'Componenti';
 const di = (sigla, nome) => S.d.incarichi.find(i => i.sigla === sigla && i.nome === nome);
-const ordine = c => /^presidente/i.test(c) ? 0 : /^vice/i.test(c) ? 1 : { Componenti: 2, Invitati: 3, Esperti: 4 }[tipo(c)];
+// Ordine degli elenchi. Chi ha piu' cariche compare nel gruppo piu' alto
+const GRUPPI = ['Presidente', 'Vice Presidenti', 'Presidenti delle Associazioni Territoriali', 'Coordinatori', 'Altre cariche', 'Componenti', 'Invitati', 'Esperti', 'Direttori e funzionari'];
+// Organi il cui elenco comprende per intero un altro organo, mostrato in un blocco richiudibile
+const COMPRENDE = { CG: 'CP' };
+// Direttori e funzionari si riconoscono dalla carica oppure dall'indirizzo e-mail dell'associazione, salvo che siano Presidenti
+const UFFICI = /@(cce\.to\.it|cce\.al\.it|confindustriacuneo\.it|cnvv\.it|ancenovaravercelli\.it|ui\.asti\.it|uivco\.vb\.it|confindustria\.aosta\.it|ancebiella\.it|ancepiemonte\.it)$/i;
+const ufficio = p => UFFICI.test(p.email) && !S.d.incarichi.some(i => i.nome === p.nome && /presidente/i.test(i.carica));
+function gruppo(p, c) {
+  if (/direttore|funzionari/i.test(c)) return 8;
+  if (/invitat/i.test(c)) return ufficio(p) ? 8 : 6;
+  if (/^espert/i.test(c)) return ufficio(p) ? 8 : 7;
+  if (/^presidente( ance piemonte)?\s*(,|$)/i.test(c)) return 0;
+  if (/^vice\s*presidente/i.test(c)) return 1;
+  if (/^presidente (di )?(ance|associazione territoriale)/i.test(c)) return 2;
+  if (/coordinator|^rappresentante/i.test(c)) return 3;
+  if (/^(componente( elettivo)?|proboviro|effettivo|supplente)$/i.test(c)) return ufficio(p) ? 8 : 5;
+  return 4;
+}
 // Date del foglio nel formato gg/mm/aaaa: vale la piu' recente fra dati personali e incarico
 const chiave = d => /^\d{2}\/\d{2}\/\d{4}$/.test(d || '') ? d.split('/').reverse().join('') : '';
 const recente = (a, b) => (chiave(b) > chiave(a) ? b : a) || '';
@@ -74,10 +90,10 @@ function riga(p, o) {
   const i = o && di(o.sigla, p.nome), n = S.d.incarichi.filter(x => x.nome === p.nome).length, r = el('div', { class: 'r' + (o && !i ? ' fuori' : ''), role: 'group', 'aria-label': p.nome });
   const blocca = f => { r.classList.add('salva'); return f; };
   r.append(
-    o ? el('input', { type: 'checkbox', checked: !!i, 'aria-label': p.nome + ' in ' + o.nome, onchange: e => blocca(e.target.checked ? metti(p, o, S.tipo === 'Invitati' ? 'Invitato' : S.tipo === 'Esperti' ? 'Esperto' : 'Componente') : togli(p, o)) }) : el('span'),
+    o ? el('input', { type: 'checkbox', checked: !!i, 'aria-label': p.nome + ' in ' + o.nome, onchange: e => blocca(e.target.checked ? metti(p, o, { Invitati: 'Invitato', Esperti: 'Esperto', 'Direttori e funzionari': 'Funzionario' }[S.tipo] || 'Componente') : togli(p, o)) }) : el('span'),
     el('div', {}, el('strong', {}, p.nome), el('small', {}, [p.ente, o ? '' : n === 1 ? '1 organo' : n + ' organi'].filter(Boolean).join(', ')),
       el('small', { class: 'agg', title: 'Dati personali: ' + (p.data || 'data non indicata') + (i && i.data ? '. Incarico: ' + i.data : '') }, 'Aggiornato il ' + (recente(p.data, i && i.data) || '(data non indicata)')), i && i.stato === 'DA VERIFICARE' ? el('div', {}, el('span', { class: 'et MODIFICATO', title: i.note }, 'Da verificare'), ' ', el('button', { class: 'conf', title: i.note, onclick: () => blocca(metti(p, o, i.carica, true)) }, 'Conferma')) : null),
-    i ? el('input', { class: 'c', list: 'cariche', value: i.carica, 'aria-label': 'Carica di ' + p.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) blocca(metti(p, o, v)); else e.target.value = i.carica; } }) : el('span', { class: 'c' }),
+    i ? el('input', { class: 'c', list: 'cariche', value: i.carica, title: i.carica, 'aria-label': 'Carica di ' + p.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) blocca(metti(p, o, v)); else e.target.value = i.carica; } }) : el('span', { class: 'c' }),
     el('input', { class: 'm' + (p.email ? '' : ' manca'), type: 'email', value: p.email, placeholder: 'E-mail mancante', 'aria-label': 'E-mail di ' + p.nome, onchange: e => blocca(persona(p, { email: e.target.value.trim(), alert: p.alert && !!e.target.value.trim() }, 'E-mail di ' + p.nome + ' aggiornata.')) }),
     el('label', { class: 'avv' }, el('input', { type: 'checkbox', checked: p.alert, 'aria-label': 'Avvisi a ' + p.nome, onchange: e => blocca(persona(p, { alert: e.target.checked }, 'Avvisi ' + (e.target.checked ? 'attivati' : 'disattivati') + ' per ' + p.nome + '.')) }), 'Avvisi'),
     el('button', { class: 'sch', onclick: () => apri(p.nome) }, 'Scheda'));
@@ -91,7 +107,7 @@ function disegna() {
   const modi = { organi: 'Per organo', persone: 'Per persona' };
   vista.replaceChildren(
     el('datalist', { id: 'cariche' }, CARICHE.map(c => el('option', { value: c }))),
-    el('div', { class: 'barra' }, el('div', { class: 'schede due2', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; S.cerca = ''; disegna(); } }, modi[m]))), el('button', { onclick: () => apri(null) }, 'Nuova persona')),
+    el('div', { class: 'barra' }, el('div', { class: 'schede due2', role: 'group', 'aria-label': 'Vista' }, Object.keys(modi).map(m => el('button', { 'aria-pressed': String(S.modo === m), onclick: () => { S.modo = m; S.cerca = ''; S.tipo = ''; disegna(); } }, modi[m]))), el('button', { onclick: () => apri(null) }, 'Nuova persona')),
     S.modo === 'organi' ? perOrgano() : perPersona());
   if (attivo === 'cerca') { const c = $('#cerca'); c.focus(); c.setSelectionRange(pos, pos); }
   if ($('nav.elenco')) $('nav.elenco').scrollTop = ny;
@@ -102,20 +118,34 @@ function campoCerca(nome) { return el('div', {}, el('label', { for: 'cerca' }, n
 function perOrgano() {
   const o = S.d.organi.find(x => x.sigla === S.org) || S.d.organi[0], num = s => S.d.incarichi.filter(i => i.sigla === s).length, vai = s => { S.org = s; S.cerca = ''; S.tipo = ''; S.tutte = false; disegna(); };
   const gruppi = Object.keys(LIV).map(l => [LIV[l], S.d.organi.filter(x => x.livello === l)]);
-  const dentro = S.d.persone.filter(p => di(o.sigla, p.nome)).sort((a, b) => ordine(di(o.sigla, a.nome).carica) - ordine(di(o.sigla, b.nome).carica) || a.nome.localeCompare(b.nome, 'it'));
-  const visti = dentro.filter(p => (!S.tipo || tipo(di(o.sigla, p.nome).carica) === S.tipo) && trova(p, S.cerca)), altri = S.cerca.trim().length > 1 || S.tutte ? S.d.persone.filter(p => !di(o.sigla, p.nome) && trova(p, S.cerca)).sort((a, b) => a.nome.localeCompare(b.nome, 'it')) : [];
-  const c = { Componenti: 0, Invitati: 0, Esperti: 0 }; dentro.forEach(p => c[tipo(di(o.sigla, p.nome).carica)]++);
+  const g = p => gruppo(p, di(o.sigla, p.nome).carica), alfa = (a, b) => a.nome.localeCompare(b.nome, 'it'), supplente = p => /supplente/i.test(di(o.sigla, p.nome).carica) ? 1 : 0;
+  const modi = { carica: (a, b) => g(a) - g(b) || supplente(a) - supplente(b) || alfa(a, b), nome: alfa, ente: (a, b) => (a.ente || 'zzz').localeCompare(b.ente || 'zzz', 'it') || alfa(a, b) };
+  const dentro = S.d.persone.filter(p => di(o.sigla, p.nome)).sort(modi[S.ordine]);
+  const visti = dentro.filter(p => (!S.tipo || GRUPPI[g(p)] === S.tipo) && trova(p, S.cerca)), altri = S.cerca.trim().length > 1 || S.tutte ? S.d.persone.filter(p => !di(o.sigla, p.nome) && trova(p, S.cerca)).sort(alfa) : [];
+  const presenti = GRUPPI.filter(n => dentro.some(p => GRUPPI[g(p)] === n));
   const mail = visti.filter(p => p.email).map(p => p.email);
   return el('div', { class: 'colonne' },
     el('nav', { class: 'elenco', 'aria-label': 'Organi' }, gruppi.map(g => [el('h3', {}, g[0]), ...g[1].map(x => el('button', { 'aria-current': String(x === o), onclick: () => vai(x.sigla) }, x.nome, el('b', {}, String(num(x.sigla)))))])),
     el('section', { class: 'pannello' },
       el('div', { class: 'solo' }, el('label', { for: 'so' }, 'Organo'), el('select', { id: 'so', onchange: e => vai(e.target.value) }, gruppi.map(g => el('optgroup', { label: g[0] }, g[1].map(x => el('option', { value: x.sigla, selected: x === o }, x.nome + ' (' + num(x.sigla) + ')')))))),
-      el('h2', {}, o.nome), el('p', { class: 'conta' }, c.Componenti + ' componenti, ' + c.Invitati + ' invitati, ' + c.Esperti + ' esperti'),
-      el('div', { class: 'strumenti' }, campoCerca('Cerca, anche per aggiungere'), el('div', {}, el('label', { for: 'ft' }, 'Mostra'), el('select', { id: 'ft', onchange: e => { S.tipo = e.target.value; disegna(); } }, ['', 'Componenti', 'Invitati', 'Esperti'].map(t => el('option', { value: t, selected: t === S.tipo }, t || 'Tutti')))),
+      el('h2', {}, o.nome), el('p', { class: 'conta' }, dentro.length === 1 ? '1 persona' : dentro.length + ' persone'),
+      el('div', { class: 'strumenti' }, campoCerca('Cerca, anche per aggiungere'), el('div', {}, el('label', { for: 'ft' }, 'Mostra'), el('select', { id: 'ft', onchange: e => { S.tipo = e.target.value; disegna(); } }, ['', ...presenti].map(t => el('option', { value: t, selected: t === S.tipo }, t || 'Tutti')))),
+        el('div', {}, el('label', { for: 'or' }, 'Ordina'), el('select', { id: 'or', onchange: e => { S.ordine = e.target.value; disegna(); } }, [['carica', 'Per carica'], ['nome', 'Per nome'], ['ente', 'Per territoriale']].map(t => el('option', { value: t[0], selected: t[0] === S.ordine }, t[1])))),
         el('button', { disabled: !mail.length, onclick: async () => { try { await navigator.clipboard.writeText(mail.join('; ')); dire(mail.length + ' indirizzi copiati. Per l\'invio usare la copia nascosta.'); } catch (e) { dire('Copia non riuscita.'); } } }, 'Copia e-mail')),
-      visti.length ? visti.map(p => riga(p, o)) : el('p', { class: 'vuoto' }, dentro.length ? 'Nessun nominativo corrisponde alla ricerca.' : 'Nessuna persona in questo organo.'),
+      visti.length ? elencoOrgano(o, visti, g) : el('p', { class: 'vuoto' }, dentro.length ? 'Nessun nominativo corrisponde alla ricerca.' : 'Nessuna persona in questo organo.'),
       altri.length ? [el('h3', { class: 'giorno' }, 'Non presenti in questo organo: mettere il segno di spunta per aggiungere'), ...altri.map(p => riga(p, o))] : null,
       el('button', { class: 'largo', onclick: () => { S.tutte = !S.tutte; disegna(); } }, S.tutte ? 'Nascondi chi non è nell\'organo' : 'Mostra anche chi non è nell\'organo')));
+}
+/** Per carica: gruppi con titolo. Se l'organo ne comprende un altro, quelle persone stanno in un blocco che si apre con la freccia. */
+function elencoOrgano(o, visti, g) {
+  const righe = l => l.map(p => riga(p, o));
+  if (S.ordine !== 'carica') return righe(visti);
+  const gruppi = l => GRUPPI.map((n, k) => { const x = l.filter(p => g(p) === k); return x.length ? [el('h3', { class: 'gruppo' }, n, el('b', {}, String(x.length))), righe(x)] : null; });
+  const sotto = S.d.organi.find(x => x.sigla === COMPRENDE[o.sigla]), suoi = sotto ? visti.filter(p => di(sotto.sigla, p.nome)) : [];
+  if (!suoi.length) return gruppi(visti);
+  const aperto = !!(S.aperti[o.sigla] || S.cerca.trim() || S.tipo);
+  return [el('button', { id: 'blocco', class: 'blocco', 'aria-expanded': String(aperto), onclick: () => { S.aperti[o.sigla] = !aperto; disegna(); $('#blocco').focus(); } }, el('span', { class: 'freccia', 'aria-hidden': 'true' }), sotto.nome, el('b', {}, String(suoi.length))),
+    aperto ? el('div', { class: 'interno' }, gruppi(suoi)) : null, gruppi(visti.filter(p => !suoi.includes(p)))];
 }
 function perPersona() {
   const l = S.d.persone.filter(p => trova(p, S.cerca) && (!S.tipo || (S.tipo === 'si' ? p.alert : !p.email))).sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
