@@ -23,3 +23,4 @@ input[type=checkbox]{width:26px;height:26px;min-height:0;accent-color:var(--blu)
 dialog{width:min(100%,720px)}
 @media(max-width:1000px){.colonne{grid-template-columns:minmax(0,1fr)}nav.elenco{display:none}.solo{display:block}}
 @media(max-width:760px){.strumenti{grid-template-columns:1fr 1fr}.strumenti>:first-child{grid-column:1/-1}.r{grid-template-columns:30px minmax(0,1fr) auto}.r>.c,.r>.m{grid-column:2/-1}.r>.avv{grid-column:2}.r>.sch{grid-column:3;grid-row:1}}
+small.agg{display:block;color:var(--tenue);font-size:.8125rem;font-weight:400;font-variant-numeric:tabular-nums}

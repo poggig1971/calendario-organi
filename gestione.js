@@ -15,6 +15,9 @@ const trova = (p, q) => piano(q).split(/\s+/).every(w => piano(p.nome + ' ' + p.
 const tipo = c => /invitat/i.test(c) ? 'Invitati' : /espert/i.test(c) ? 'Esperti' : 'Componenti';
 const di = (sigla, nome) => S.d.incarichi.find(i => i.sigla === sigla && i.nome === nome);
 const ordine = c => /^presidente/i.test(c) ? 0 : /^vice/i.test(c) ? 1 : { Componenti: 2, Invitati: 3, Esperti: 4 }[tipo(c)];
+// Date del foglio nel formato gg/mm/aaaa: vale la piu' recente fra dati personali e incarico
+const chiave = d => /^\d{2}\/\d{2}\/\d{4}$/.test(d || '') ? d.split('/').reverse().join('') : '';
+const recente = (a, b) => (chiave(b) > chiave(a) ? b : a) || '';
 let tMsg; function dire(t, annulla) { const m = $('#messaggio'); m.replaceChildren(el('span', {}, t), annulla ? el('button', { onclick: () => { m.classList.remove('su'); annulla(); } }, 'Annulla') : ''); m.classList.add('su'); clearTimeout(tMsg); tMsg = setTimeout(() => m.classList.remove('su'), annulla ? 9000 : 4500); }
 
 async function api(azione, dati) {
@@ -72,9 +75,10 @@ function riga(p, o) {
   const blocca = f => { r.classList.add('salva'); return f; };
   r.append(
     o ? el('input', { type: 'checkbox', checked: !!i, 'aria-label': p.nome + ' in ' + o.nome, onchange: e => blocca(e.target.checked ? metti(p, o, S.tipo === 'Invitati' ? 'Invitato' : S.tipo === 'Esperti' ? 'Esperto' : 'Componente') : togli(p, o)) }) : el('span'),
-    el('div', {}, el('strong', {}, p.nome), el('small', {}, [p.ente, o ? '' : n === 1 ? '1 organo' : n + ' organi'].filter(Boolean).join(', ')), i && i.stato === 'DA VERIFICARE' ? el('div', {}, el('span', { class: 'et MODIFICATO', title: i.note }, 'Da verificare'), ' ', el('button', { class: 'conf', title: i.note, onclick: () => blocca(metti(p, o, i.carica, true)) }, 'Conferma')) : null),
+    el('div', {}, el('strong', {}, p.nome), el('small', {}, [p.ente, o ? '' : n === 1 ? '1 organo' : n + ' organi'].filter(Boolean).join(', ')),
+      el('small', { class: 'agg', title: 'Dati personali: ' + (p.data || 'data non indicata') + (i && i.data ? '. Incarico: ' + i.data : '') }, 'Aggiornato il ' + (recente(p.data, i && i.data) || '(data non indicata)')), i && i.stato === 'DA VERIFICARE' ? el('div', {}, el('span', { class: 'et MODIFICATO', title: i.note }, 'Da verificare'), ' ', el('button', { class: 'conf', title: i.note, onclick: () => blocca(metti(p, o, i.carica, true)) }, 'Conferma')) : null),
     i ? el('input', { class: 'c', list: 'cariche', value: i.carica, 'aria-label': 'Carica di ' + p.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) blocca(metti(p, o, v)); else e.target.value = i.carica; } }) : el('span', { class: 'c' }),
-    el('input', { class: 'm' + (p.email ? '' : ' manca'), type: 'email', value: p.email, placeholder: 'E-mail mancante', 'aria-label': 'E-mail di ' + p.nome, title: 'Dato aggiornato al ' + (p.data || 'non indicato'), onchange: e => blocca(persona(p, { email: e.target.value.trim(), alert: p.alert && !!e.target.value.trim() }, 'E-mail di ' + p.nome + ' aggiornata.')) }),
+    el('input', { class: 'm' + (p.email ? '' : ' manca'), type: 'email', value: p.email, placeholder: 'E-mail mancante', 'aria-label': 'E-mail di ' + p.nome, onchange: e => blocca(persona(p, { email: e.target.value.trim(), alert: p.alert && !!e.target.value.trim() }, 'E-mail di ' + p.nome + ' aggiornata.')) }),
     el('label', { class: 'avv' }, el('input', { type: 'checkbox', checked: p.alert, 'aria-label': 'Avvisi a ' + p.nome, onchange: e => blocca(persona(p, { alert: e.target.checked }, 'Avvisi ' + (e.target.checked ? 'attivati' : 'disattivati') + ' per ' + p.nome + '.')) }), 'Avvisi'),
     el('button', { class: 'sch', onclick: () => apri(p.nome) }, 'Scheda'));
   return r;
@@ -126,6 +130,7 @@ function apri(nome) {
   scheda.dataset.nome = nome || '';
   const al = el('input', { type: 'checkbox', id: 'pa', checked: p.alert });
   scheda.replaceChildren(el('div', { class: 'dentro' }, el('div', { class: 'testa' }, el('h2', {}, nome || 'Nuova persona'), el('button', { 'aria-label': 'Chiudi', onclick: () => scheda.close() }, '×')),
+    nome ? el('p', { class: 'tenue' }, 'Dati personali aggiornati il ' + (p.data || '(data non indicata)')) : null,
     ...c('pn', 'Cognome e nome', p.nome, { autocomplete: 'off' }), ...c('pe', 'E-mail', p.email, { type: 'email', autocomplete: 'off' }), ...c('pt', 'Territoriale o ente', p.ente, { autocomplete: 'off' }),
     el('label', { class: 'avv' }, al, 'Riceve gli avvisi sull\'app'), err,
     el('button', { class: 'pieno', onclick: async e => {
@@ -133,7 +138,7 @@ function apri(nome) {
       try { await (coda = coda.then(() => api('gestionePersona', v)).then(r => { S.d = r; })); scheda.dataset.nome = v.nome; disegna(); dire('Dati salvati.'); } catch (x) { coda = Promise.resolve(); err.textContent = x.message; e.target.disabled = false; }
     } }, nome ? 'Salva i dati' : 'Crea la persona'),
     nome ? [el('h3', {}, 'Organi e commissioni'), Object.keys(LIV).map(l => [el('p', { class: 'tenue' }, LIV[l]), el('div', { class: 'orgs' }, S.d.organi.filter(o => o.livello === l).map(o => { const i = di(o.sigla, nome), id = 'x' + o.sigla;
-      return el('div', { class: 'o' }, el('input', { type: 'checkbox', id, checked: !!i, onchange: e => e.target.checked ? metti(p, o, 'Componente') : togli(p, o) }), el('label', { for: id }, o.nome), i ? el('input', { list: 'cariche', value: i.carica, 'aria-label': 'Carica in ' + o.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) metti(p, o, v); else e.target.value = i.carica; } }) : el('span')); }))]),
+      return el('div', { class: 'o' }, el('input', { type: 'checkbox', id, checked: !!i, onchange: e => e.target.checked ? metti(p, o, 'Componente') : togli(p, o) }), el('label', { for: id }, o.nome, i && i.data ? el('small', { class: 'agg' }, 'Aggiornato il ' + i.data) : null), i ? el('input', { list: 'cariche', value: i.carica, 'aria-label': 'Carica in ' + o.nome, onchange: e => { const v = e.target.value.trim(); if (v && v !== i.carica) metti(p, o, v); else e.target.value = i.carica; } }) : el('span')); }))]),
       el('h3', {}, 'Eliminazione'), el('button', { class: 'largo rosso', onclick: async () => { if (confirm('Eliminare ' + nome + ' dall\'elenco e da tutti gli organi?') && await salva('gestioneElimina', { nome }, 'Eliminazione effettuata: ' + nome + '.')) scheda.close(); } }, 'Elimina dall\'elenco')] : el('p', { class: 'tenue' }, 'Dopo il salvataggio sarà possibile scegliere gli organi.')));
   if (!scheda.open) scheda.showModal();
   scheda.scrollTop = y;
