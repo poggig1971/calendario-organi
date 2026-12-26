@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1E3A8A">
+<meta name="apple-mobile-web-app-title" content="Organi ANCE">
+<title>Calendario Organi | ANCE Piemonte Valle d'Aosta</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="icona-180.png">
+<link rel="stylesheet" href="stile.css">
+</head>
+<body>
+<header>
+  <div><p>ANCE Piemonte Valle d'Aosta</p><h1>Calendario Organi</h1></div>
+  <button id="apriMenu" class="tondo" aria-label="Impostazioni" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</header>
+<main id="vista" tabindex="-1"></main>
+<dialog id="scheda" aria-label="Dettaglio"></dialog>
+<div id="messaggio" role="status" aria-live="polite"></div>
+<noscript>Per utilizzare l'app è necessario attivare JavaScript.</noscript>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
