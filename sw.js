@@ -1,5 +1,5 @@
 importScripts('config.js');
-const CACHE = 'organi-1', FILE = ['./', 'index.html', 'stile.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icona-192.png', 'icona-180.png'];
+const CACHE = 'organi-2', FILE = ['./', 'index.html', 'stile.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icona-192.png', 'icona-180.png', 'logo.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
 // Prima la rete, poi la copia salvata: gli aggiornamenti del sito arrivano subito e l'app si apre anche senza linea
